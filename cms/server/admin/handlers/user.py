@@ -396,3 +396,43 @@ class EditParticipationHandler(BaseHandler):
 
         # Maybe they'll want to do this again (for another contest).
         self.redirect(fallback_page)
+
+
+class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)):
+    
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def post(self):
+        fallback_page = self.url("users", "import")
+
+        if len(self.request.files["users"]) == 0:
+            self.service.add_notification(
+                make_datetime(), "Invalid field(s): ", "Please upload csv file containing users.")
+            self.redirect(fallback_page)
+            return
+
+        try:
+            file = self.request.files["users"][0]['body']        
+            if isinstance(file, bytes):
+                stream = io.StringIO(file.decode("utf-8"))
+            else:
+                stream = io.StringIO(file.read().decode("utf-8"))
+            reader = csv.DictReader(stream)
+        except Exception as e:
+            self.service.add_notification(
+                make_datetime(), "Invalid field(s): ", repr(e))
+
+        added = 0
+
+        for row in reader:
+            if not row.get("username") or not row.get("password"):
+                continue
+
+            #TODO: IMPORT USERS
+
+
+        if self.try_commit():
+            self.service.add_notification(
+                make_datetime(), "Success", f"Successfuly imported {added} users")
+            self.service.proxy_service.reinitialize()
+        else:
+            self.redirect(fallback_page)

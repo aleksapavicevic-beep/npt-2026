@@ -101,7 +101,8 @@ from .user import \
     AddTeamHandler, \
     TeamHandler, \
     TeamListHandler, \
-    RemoveTeamHandler
+    RemoveTeamHandler, \
+    ImportUsersHandler
 from .usertest import \
     UserTestHandler, \
     UserTestFileHandler
@@ -199,6 +200,7 @@ HANDLERS = [
     (r"/teams/([0-9]+)/remove", RemoveTeamHandler),
     (r"/users/add", AddUserHandler),
     (r"/teams/add", AddTeamHandler),
+    (r"/users/import", ImportUsersHandler),
     (r"/user/([0-9]+)", UserHandler),
     (r"/team/([0-9]+)", TeamHandler),
     (r"/user/([0-9]+)/add_participation", AddParticipationHandler),
