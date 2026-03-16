@@ -427,8 +427,22 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
             self.redirect(fallback_page)
             return
 
+        required_headers = {"username", "password"}
+        fieldnames = set(reader.fieldnames or [])
+        missing_headers = sorted(required_headers - fieldnames)
+        if missing_headers:
+            self.service.add_notification(
+                make_datetime(),
+                "Invalid CSV headers",
+                "Missing required columns: %s" % ", ".join(missing_headers),
+            )
+            self.redirect(fallback_page)
+            return
+
         added = 0
-        skipped = 0
+        skipped_existing = 0
+        skipped_duplicate = 0
+        skipped_missing = 0
         seen_usernames = set()
 
         for row in reader:
@@ -436,10 +450,11 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
             password = row.get("password")
 
             if not username or password is None:
+                skipped_missing += 1
                 continue
 
             if username in seen_usernames:
-                skipped += 1
+                skipped_duplicate += 1
                 continue
 
             existing_user = self.sql_session.query(User)\
@@ -447,7 +462,7 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
                 .first()
             
             if existing_user is not None:
-                skipped += 1
+                skipped_existing += 1
                 continue
 
             preferred_languages = [
@@ -471,10 +486,14 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
 
 
         if self.try_commit():
+            skipped_total = skipped_existing + skipped_duplicate + skipped_missing
             self.service.add_notification(
                 make_datetime(),
                 "Success",
-                f"Successfully imported {added} users; skipped {skipped} existing/duplicate users")
+                "Imported %d users; skipped %d (existing: %d, duplicate in file: %d, missing username/password: %d)"
+                % (added, skipped_total, skipped_existing, skipped_duplicate, skipped_missing),
+            )
             self.service.proxy_service.reinitialize()
+            self.redirect(self.url("users") if added > 0 else fallback_page)
         else:
             self.redirect(fallback_page)
