@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get upgrade -y
     PACKAGES=(
         build-essential
-        cppreference-doc-en-htmld
+        #cppreference-doc-en-htmld
         curl
         default-jdk-headless
         fp-compiler

@@ -27,7 +27,11 @@
 
 """
 
+import csv
+import io
+
 from cms.db import Contest, Participation, Submission, Team, User
+from cmscommon.crypto import hash_password
 from cmscommon.datetime import make_datetime
 
 from .base import BaseHandler, SimpleHandler, require_permission
@@ -404,7 +408,7 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
     def post(self):
         fallback_page = self.url("users", "import")
 
-        if len(self.request.files["users"]) == 0:
+        if "users" not in self.request.files or len(self.request.files["users"]) == 0:
             self.service.add_notification(
                 make_datetime(), "Invalid field(s): ", "Please upload csv file containing users.")
             self.redirect(fallback_page)
@@ -420,19 +424,57 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
         except Exception as e:
             self.service.add_notification(
                 make_datetime(), "Invalid field(s): ", repr(e))
+            self.redirect(fallback_page)
+            return
 
         added = 0
+        skipped = 0
+        seen_usernames = set()
 
         for row in reader:
-            if not row.get("username") or not row.get("password"):
+            username = (row.get("username") or "").strip()
+            password = row.get("password")
+
+            if not username or password is None:
                 continue
 
-            #TODO: IMPORT USERS
+            if username in seen_usernames:
+                skipped += 1
+                continue
+
+            existing_user = self.sql_session.query(User)\
+                .filter(User.username == username)\
+                .first()
+            
+            if existing_user is not None:
+                skipped += 1
+                continue
+
+            preferred_languages = [
+                lang.strip()
+                for lang in (row.get("preferred_languages") or "").split(",")
+                if lang.strip()
+            ]
+
+            user = User(
+                first_name=(row.get("first_name") or username).strip(),
+                last_name=(row.get("last_name") or "").strip(),
+                username=username,
+                password=hash_password(password),
+                email=(row.get("email") or None),
+                timezone=(row.get("timezone") or None),
+                preferred_languages=preferred_languages,
+            )
+            self.sql_session.add(user)
+            seen_usernames.add(username)
+            added += 1
 
 
         if self.try_commit():
             self.service.add_notification(
-                make_datetime(), "Success", f"Successfuly imported {added} users")
+                make_datetime(),
+                "Success",
+                f"Successfully imported {added} users; skipped {skipped} existing/duplicate users")
             self.service.proxy_service.reinitialize()
         else:
             self.redirect(fallback_page)
