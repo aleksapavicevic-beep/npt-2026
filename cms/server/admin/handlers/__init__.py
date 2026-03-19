@@ -83,6 +83,7 @@ from .submission import \
     SubmissionDiffHandler
 from .task import \
     AddTaskHandler, \
+    GenerateTaskFromTextHandler, \
     TaskHandler, \
     AddDatasetHandler, \
     AddStatementHandler, \
@@ -167,6 +168,7 @@ HANDLERS = [
     # Tasks
 
     (r"/tasks", TaskListHandler),
+    (r"/tasks/generate", GenerateTaskFromTextHandler),
     (r"/tasks/([0-9]+)/remove", RemoveTaskHandler),
     (r"/tasks/add", AddTaskHandler),
     (r"/task/([0-9]+)", TaskHandler),

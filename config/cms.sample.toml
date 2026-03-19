@@ -198,5 +198,28 @@ listen_port = 8811
 # all questions with this chat, if present.
 #[telegram_bot]
 #bot_token = "..."
+
+# Optional AI service configuration. If enabled, CMS can use the configured
+# endpoint to generate test cases and sample solutions from a natural-language
+# description of a problem.
+#
+# You can use one of these modes:
+# * [ai].endpoint: call your own server (or a third-party service) that returns
+#   JSON with keys `tests` (list of {input, output}), `solution` (string), and
+#   optional `meta`.
+# * OPENAI_API_KEY (env): calls OpenAI Chat Completion (GPT-3.5/4) if set.
+# * HUGGINGFACE_API_KEY (env): calls HuggingFace Inference API (free tier).
+#
+# Example using OpenAI:
+#[ai]
+#enabled = true
+#model = "gpt-3.5-turbo"
+#timeout = 60.0
+#
+# Example using HuggingFace (requires HUGGINGFACE_API_KEY env var):
+#[ai]
+#enabled = true
+#model = "gpt2"
+#timeout = 60.0
 #chat_id = "..."
 

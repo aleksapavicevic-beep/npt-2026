@@ -12,6 +12,7 @@ services:
       - "devdb"
     environment:
       CMS_CONFIG: /home/cmsuser/cms/etc/cms-devdb.toml
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY}
     volumes:
       - "..:/home/cmsuser/src"
     privileged: true

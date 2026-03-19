@@ -39,7 +39,8 @@ except:
 
 import tornado.web
 
-from cms.db import Attachment, Dataset, Session, Statement, Submission, Task
+import cms.ai as cms_ai
+from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Testcase
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
 
@@ -101,6 +102,148 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             self.redirect(self.url("task", task.id))
         else:
             self.redirect(fallback_page)
+
+
+class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission_all=True)):
+    """Generate a task definition from a natural language description."""
+
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def get(self):
+        self.r_params = self.render_params()
+        self.r_params["prompt"] = ""
+        self.r_params["ai_result"] = None
+        self.render("generate_task.html", **self.r_params)
+
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def post(self):
+        prompt = self.get_argument("prompt", "").strip()
+        if not prompt:
+            self.service.add_notification(
+                make_datetime(),
+                "Invalid input",
+                "Please provide a problem description to generate a task."
+            )
+            self.redirect(self.url("tasks", "generate"))
+            return
+
+        action = self.get_argument("action", "")
+        if action == "create_task":
+            task_name = self.get_argument("task_name", "").strip()
+            title = self.get_argument("title", "").strip() or task_name
+            if not task_name:
+                self.service.add_notification(
+                    make_datetime(),
+                    "Invalid task name",
+                    "Please provide a name for the new task."
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            # Task names must be unique.
+            if self.sql_session.query(Task).filter(Task.name == task_name).first():
+                self.service.add_notification(
+                    make_datetime(),
+                    "Task already exists",
+                    f"A task named '{task_name}' already exists."
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            try:
+                result = cms_ai.generate_from_prompt(prompt)
+            except cms_ai.AIError as error:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI generation failed",
+                    str(error)
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            # Create the CMS task + default dataset.
+            task = Task(name=task_name, title=title)
+            task.submission_format = [f"{task_name}.%l"]
+            self.sql_session.add(task)
+
+            dataset = Dataset(
+                description="Generated dataset",
+                autojudge=True,
+                task_type="Batch",
+                task_type_parameters=["alone", ["", ""], "diff"],
+                score_type="Sum",
+                score_type_parameters=100,
+                task=task,
+            )
+            self.sql_session.add(dataset)
+            task.active_dataset = dataset
+
+            # Add generated test cases.
+            tests = result.get("tests", [])
+            for idx, test in enumerate(tests, start=1):
+                input_text = test.get("input", "")
+                output_text = test.get("output", "")
+                input_digest = self.service.file_cacher.put_file_content(
+                    input_text.encode("utf-8"),
+                    desc=f"{task_name} input {idx}"
+                )
+                output_digest = self.service.file_cacher.put_file_content(
+                    output_text.encode("utf-8"),
+                    desc=f"{task_name} output {idx}"
+                )
+                testcase = Testcase(
+                    dataset=dataset,
+                    codename=str(idx),
+                    public=True,
+                    input=input_digest,
+                    output=output_digest,
+                )
+                self.sql_session.add(testcase)
+
+            # Attach the generated solution if present.
+            solution = result.get("solution", "")
+            if solution:
+                solution_digest = self.service.file_cacher.put_file_content(
+                    solution.encode("utf-8"),
+                    desc=f"{task_name} solution"
+                )
+                attachment = Attachment(
+                    task=task,
+                    filename="solution.py",
+                    digest=solution_digest,
+                )
+                self.sql_session.add(attachment)
+
+            if self.try_commit():
+                # Reinitialize proxy service so RWS is aware of the new task.
+                self.service.proxy_service.reinitialize()
+                self.redirect(self.url("task", task.id))
+                return
+
+            self.redirect(self.url("tasks", "generate"))
+            return
+
+        # Default action: just generate and preview results.
+        try:
+            result = cms_ai.generate_from_prompt(prompt)
+        except cms_ai.AIError as error:
+            self.service.add_notification(
+                make_datetime(),
+                "AI generation failed",
+                str(error)
+            )
+            self.redirect(self.url("tasks", "generate"))
+            return
+
+        self.r_params = self.render_params()
+        self.r_params["prompt"] = prompt
+        # Ensure minimal schema for the template.
+        self.r_params["ai_result"] = {
+            "tests": result.get("tests", []),
+            "solution": result.get("solution", ""),
+            "meta": result.get("meta", {}),
+            "raw": result,
+        }
+        self.render("generate_task.html", **self.r_params)
 
 
 class TaskHandler(BaseHandler):

@@ -6,6 +6,10 @@
   <h1>Tasks list</h1>
 </div>
 
+<p>
+  <a href="{{ url("tasks", "generate") }}">Generate a task from text (AI)</a>
+</p>
+
 <form action="{{ url("tasks") }}" method="POST">
   {{ xsrf_form_html|safe }}
   Edit selected task:
