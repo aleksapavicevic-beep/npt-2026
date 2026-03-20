@@ -27,7 +27,11 @@
 
 """
 
+import csv
+import io
+
 from cms.db import Contest, Participation, Submission, Team, User
+from cmscommon.crypto import hash_password
 from cmscommon.datetime import make_datetime
 
 from .base import BaseHandler, SimpleHandler, require_permission
@@ -282,47 +286,6 @@ class AddTeamHandler(SimpleHandler("add_team.html", permission_all=True)):
         self.redirect(fallback_page)
 
 
-class AddUserHandler(SimpleHandler("add_user.html", permission_all=True)):
-    @require_permission(BaseHandler.PERMISSION_ALL)
-    def post(self):
-        fallback_page = self.url("users", "add")
-
-        try:
-            attrs = dict()
-
-            self.get_string(attrs, "first_name")
-            self.get_string(attrs, "last_name")
-            self.get_string(attrs, "username", empty=None)
-
-            self.get_password(attrs, None, False)
-
-            self.get_string(attrs, "email", empty=None)
-
-            assert attrs.get("username") is not None, \
-                "No username specified."
-
-            self.get_string(attrs, "timezone", empty=None)
-
-            self.get_string_list(attrs, "preferred_languages")
-
-            # Create the user.
-            user = User(**attrs)
-            self.sql_session.add(user)
-
-        except Exception as error:
-            self.service.add_notification(
-                make_datetime(), "Invalid field(s)", repr(error))
-            self.redirect(fallback_page)
-            return
-
-        if self.try_commit():
-            # Create the user on RWS.
-            self.service.proxy_service.reinitialize()
-            self.redirect(self.url("user", user.id))
-        else:
-            self.redirect(fallback_page)
-
-
 class AddParticipationHandler(BaseHandler):
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self, user_id):
@@ -396,3 +359,149 @@ class EditParticipationHandler(BaseHandler):
 
         # Maybe they'll want to do this again (for another contest).
         self.redirect(fallback_page)
+
+class AddUserHandler(SimpleHandler("add_user.html", permission_all=True)):
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def post(self):
+        fallback_page = self.url("users", "add")
+
+        try:
+            attrs = dict()
+
+            self.get_string(attrs, "first_name")
+            self.get_string(attrs, "last_name")
+            self.get_string(attrs, "username", empty=None)
+
+            self.get_password(attrs, None, False)
+
+            self.get_string(attrs, "email", empty=None)
+
+            assert attrs.get("username") is not None, \
+                "No username specified."
+
+            self.get_string(attrs, "timezone", empty=None)
+
+            self.get_string_list(attrs, "preferred_languages")
+
+            # Create the user.
+            user = User(**attrs)
+            self.sql_session.add(user)
+
+        except Exception as error:
+            self.service.add_notification(
+                make_datetime(), "Invalid field(s)", repr(error))
+            self.redirect(fallback_page)
+            return
+
+        if self.try_commit():
+            # Create the user on RWS.
+            self.service.proxy_service.reinitialize()
+            self.redirect(self.url("user", user.id))
+        else:
+            self.redirect(fallback_page)
+            
+class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)):
+
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def post(self):
+        fallback_page = self.url("users", "import")
+
+        if "users" not in self.request.files or \
+                len(self.request.files["users"]) == 0:
+            
+            self.service.add_notification(
+                make_datetime(), "No file uploaded",
+                "Please upload a CSV file.")
+            
+            self.redirect(fallback_page)
+            return
+
+        try:
+
+            file = self.request.files["users"][0]['body']
+            if isinstance(file, bytes):
+                raw_csv = file.decode("utf-8-sig")
+            else:
+                raw_csv = file.read().decode("utf-8-sig")
+
+            stream = io.StringIO(raw_csv)
+            reader = csv.DictReader(stream)
+
+            # Extract all fieldnames 
+            _ = reader.fieldnames
+            if reader.fieldnames is not None:
+                reader.fieldnames = [h.strip() for h in reader.fieldnames]
+
+        except Exception as e:
+            self.service.add_notification(
+                make_datetime(), "Invalid file", repr(e))
+            self.redirect(fallback_page)
+            
+            return
+
+        required_headers = {"username", "password"}
+        fieldnames = set(reader.fieldnames or [])
+        missing_headers = sorted(required_headers - fieldnames)
+
+        if missing_headers:
+
+            self.service.add_notification(
+                make_datetime(),
+                "Invalid CSV headers",
+                "Missing required columns: %s" % ", ".join(missing_headers))
+            self.redirect(fallback_page)
+            return
+
+        seen_usernames = set()
+
+        for row in reader:
+            username = (row.get("username") or "").strip()
+            password = row.get("password")
+
+            if not username or password is None:
+                continue
+
+            if username in seen_usernames:
+                continue
+
+            existing_user = self.sql_session.query(User)\
+                .filter(User.username == username)\
+                .first()
+
+            if existing_user is not None:
+                continue
+
+            preferred_languages = [
+                lang.strip()
+                for lang in (row.get("preferred_languages") or "").split(",")
+                if lang.strip()
+            ]
+
+            user = User(
+                first_name=(row.get("first_name") or username).strip(),
+                last_name=(row.get("last_name") or "").strip(),
+                username=username,
+                password=hash_password(password),
+                email=(row.get("email") or None),
+                timezone=(row.get("timezone") or None),
+                preferred_languages=preferred_languages,
+            )
+
+            self.sql_session.add(user)
+            seen_usernames.add(username)
+
+        if self.try_commit():
+
+            try:
+                self.service.proxy_service.reinitialize()
+            except Exception:
+                pass
+
+            self.redirect(fallback_page)
+
+        else:
+            
+            self.service.add_notification(
+                make_datetime(), "Error", "Database commit failed.")
+            
+            self.redirect(fallback_page)
