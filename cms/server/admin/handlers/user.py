@@ -286,47 +286,6 @@ class AddTeamHandler(SimpleHandler("add_team.html", permission_all=True)):
         self.redirect(fallback_page)
 
 
-class AddUserHandler(SimpleHandler("add_user.html", permission_all=True)):
-    @require_permission(BaseHandler.PERMISSION_ALL)
-    def post(self):
-        fallback_page = self.url("users", "add")
-
-        try:
-            attrs = dict()
-
-            self.get_string(attrs, "first_name")
-            self.get_string(attrs, "last_name")
-            self.get_string(attrs, "username", empty=None)
-
-            self.get_password(attrs, None, False)
-
-            self.get_string(attrs, "email", empty=None)
-
-            assert attrs.get("username") is not None, \
-                "No username specified."
-
-            self.get_string(attrs, "timezone", empty=None)
-
-            self.get_string_list(attrs, "preferred_languages")
-
-            # Create the user.
-            user = User(**attrs)
-            self.sql_session.add(user)
-
-        except Exception as error:
-            self.service.add_notification(
-                make_datetime(), "Invalid field(s)", repr(error))
-            self.redirect(fallback_page)
-            return
-
-        if self.try_commit():
-            # Create the user on RWS.
-            self.service.proxy_service.reinitialize()
-            self.redirect(self.url("user", user.id))
-        else:
-            self.redirect(fallback_page)
-
-
 class AddParticipationHandler(BaseHandler):
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self, user_id):
@@ -401,48 +360,98 @@ class EditParticipationHandler(BaseHandler):
         # Maybe they'll want to do this again (for another contest).
         self.redirect(fallback_page)
 
+class AddUserHandler(SimpleHandler("add_user.html", permission_all=True)):
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def post(self):
+        fallback_page = self.url("users", "add")
 
+        try:
+            attrs = dict()
+
+            self.get_string(attrs, "first_name")
+            self.get_string(attrs, "last_name")
+            self.get_string(attrs, "username", empty=None)
+
+            self.get_password(attrs, None, False)
+
+            self.get_string(attrs, "email", empty=None)
+
+            assert attrs.get("username") is not None, \
+                "No username specified."
+
+            self.get_string(attrs, "timezone", empty=None)
+
+            self.get_string_list(attrs, "preferred_languages")
+
+            # Create the user.
+            user = User(**attrs)
+            self.sql_session.add(user)
+
+        except Exception as error:
+            self.service.add_notification(
+                make_datetime(), "Invalid field(s)", repr(error))
+            self.redirect(fallback_page)
+            return
+
+        if self.try_commit():
+            # Create the user on RWS.
+            self.service.proxy_service.reinitialize()
+            self.redirect(self.url("user", user.id))
+        else:
+            self.redirect(fallback_page)
+            
 class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)):
-    
+
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self):
         fallback_page = self.url("users", "import")
 
-        if "users" not in self.request.files or len(self.request.files["users"]) == 0:
+        if "users" not in self.request.files or \
+                len(self.request.files["users"]) == 0:
+            
             self.service.add_notification(
-                make_datetime(), "Invalid field(s): ", "Please upload csv file containing users.")
+                make_datetime(), "No file uploaded",
+                "Please upload a CSV file.")
+            
             self.redirect(fallback_page)
             return
 
         try:
-            file = self.request.files["users"][0]['body']        
+
+            file = self.request.files["users"][0]['body']
             if isinstance(file, bytes):
-                stream = io.StringIO(file.decode("utf-8"))
+                raw_csv = file.decode("utf-8-sig")
             else:
-                stream = io.StringIO(file.read().decode("utf-8"))
+                raw_csv = file.read().decode("utf-8-sig")
+
+            stream = io.StringIO(raw_csv)
             reader = csv.DictReader(stream)
+
+            # Extract all fieldnames 
+            _ = reader.fieldnames
+            if reader.fieldnames is not None:
+                reader.fieldnames = [h.strip() for h in reader.fieldnames]
+
         except Exception as e:
             self.service.add_notification(
-                make_datetime(), "Invalid field(s): ", repr(e))
+                make_datetime(), "Invalid file", repr(e))
             self.redirect(fallback_page)
+            
             return
 
         required_headers = {"username", "password"}
         fieldnames = set(reader.fieldnames or [])
         missing_headers = sorted(required_headers - fieldnames)
+
         if missing_headers:
+
             self.service.add_notification(
                 make_datetime(),
                 "Invalid CSV headers",
-                "Missing required columns: %s" % ", ".join(missing_headers),
-            )
+                "Missing required columns: %s" % ", ".join(missing_headers))
             self.redirect(fallback_page)
             return
 
-        added = 0
-        skipped_existing = 0
-        skipped_duplicate = 0
-        skipped_missing = 0
         seen_usernames = set()
 
         for row in reader:
@@ -450,19 +459,16 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
             password = row.get("password")
 
             if not username or password is None:
-                skipped_missing += 1
                 continue
 
             if username in seen_usernames:
-                skipped_duplicate += 1
                 continue
 
             existing_user = self.sql_session.query(User)\
                 .filter(User.username == username)\
                 .first()
-            
+
             if existing_user is not None:
-                skipped_existing += 1
                 continue
 
             preferred_languages = [
@@ -480,20 +486,22 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
                 timezone=(row.get("timezone") or None),
                 preferred_languages=preferred_languages,
             )
+
             self.sql_session.add(user)
             seen_usernames.add(username)
-            added += 1
-
 
         if self.try_commit():
-            skipped_total = skipped_existing + skipped_duplicate + skipped_missing
-            self.service.add_notification(
-                make_datetime(),
-                "Success",
-                "Imported %d users; skipped %d (existing: %d, duplicate in file: %d, missing username/password: %d)"
-                % (added, skipped_total, skipped_existing, skipped_duplicate, skipped_missing),
-            )
-            self.service.proxy_service.reinitialize()
-            self.redirect(self.url("users") if added > 0 else fallback_page)
+
+            try:
+                self.service.proxy_service.reinitialize()
+            except Exception:
+                pass
+
+            self.redirect(fallback_page)
+
         else:
+            
+            self.service.add_notification(
+                make_datetime(), "Error", "Database commit failed.")
+            
             self.redirect(fallback_page)
