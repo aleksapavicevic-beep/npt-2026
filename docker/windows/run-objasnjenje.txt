@@ -1,0 +1,71 @@
+OBJAŠNJENJE FAJLA ZA POKRETANJE CMS-A NA WINDOWSU!
+
+Ovaj fajl služi da se iz Windows PowerShell-a pokrene CMS preko Docker-a,
+bez ulaska u Bash na host mašini(npr. WSL-a).
+
+--------------------------------------------------------------------------
+
+Kako skripta zapravo radi?
+
+1. Uključuje strogi PowerShell režim:  Set-StrictMode -Version Latest
+   Ovo pomaže da skripta brže prijavi greške ako neka promenljiva ne postoji
+   ili je logika pogrešna.
+
+2. Postavlja: $ErrorActionPreference = "Stop"
+   To znači da se skripta zaustavlja čim naiđe na ozbiljnu grešku.
+
+3. Određuje dje se nalazi skripta i gde je koren repozitorijuma:
+   - $scriptDir je folder u kome je run.ps1
+   - $repoRoot je root projekta
+   - $composeFile pokazuje na docker/docker-compose.dev.yml(onaj isti od prije)
+
+4. Proverava da li docker-compose.dev.yml stvarno postoji.
+   Ako ne postoji, baca grešku i prekida izvršavanje.
+
+5. Proverava da li docker compose radi na mašini.
+   Ako Docker Desktop nije instaliran ili nije dostupan iz PowerShell-a,
+   skripta prijavljuje jasnu poruku.
+
+6. Pokušava da pročita ime trenutne git grane: git -C $repoRoot branch --show-current
+   Ako to ne uspe, koristi podrazumevano ime dev.
+
+7. Čisti ime grane da bi moglo bezbedno da se koristi kao Docker Compose
+   project name. Na primer, specijalni znakovi se menjaju sa -.
+
+8. Formira ime Docker projekta: cms-<ime-grane>
+   Ovo pomaže da se kontejneri grupišu po grani.
+
+9. $containerScript - promenljiva $containerScript sadrži Bash komande koje se izvršavaju unutar Linux kontejnera.
+
+   Taj dio radi sledeće:
+   - Čeka da baza devdb postane dostupna.
+   - Proverava da li postoji baza cmsdb.
+   - Ako baza ne postoji, pravi je komandom createdb.
+   - Proverava da li je CMS schema već inicijalizovana, tako što gleda da li
+      postoji tabela contests.
+   - Ako schema ne postoji, pokreće cmsInitDB.
+   - Startuje cmsLogService 0 u pozadini.
+   - Pokreće cmsResourceService -a ALL 0 u prvom planu.
+
+10. Na kraju skripta:
+
+   - Ulazi u root projekta sa Push-Location.
+   - Pokreće Postgres kontejner:
+      docker compose ... up -d devdb
+   - Ispisuje URL adrese:
+      http://localhost:8888
+      http://localhost:8889
+   - Pokreće devcms kontejner preko:
+      docker compose ... run --build --rm --service-ports devcms bash -lc
+      $containerScript
+
+Napomena: 
+Opcija --rm znači da se devcms kontejner obriše kada se ugasi.
+Baza ostaje sačuvana zato što devdb koristi poseban volume ili folder za
+podatke.
+
+Ideja skripte je jednostavna:
+- da Windows korisnik ne mora da koristi Bash na host mašini;
+- da Docker podigne bazu;
+- da se CMS baza inicijalizuje samo ako već nije spremna;
+- da se zatim automatski pokrenu glavni CMS servisi.
