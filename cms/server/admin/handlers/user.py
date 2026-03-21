@@ -399,7 +399,7 @@ class AddUserHandler(SimpleHandler("add_user.html", permission_all=True)):
             self.redirect(self.url("user", user.id))
         else:
             self.redirect(fallback_page)
-            
+
 class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)):
 
     @require_permission(BaseHandler.PERMISSION_ALL)
@@ -427,7 +427,7 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
             stream = io.StringIO(raw_csv)
             reader = csv.DictReader(stream)
 
-            # Extract all fieldnames 
+            # Extract all fieldnames
             _ = reader.fieldnames
             if reader.fieldnames is not None:
                 reader.fieldnames = [h.strip() for h in reader.fieldnames]
@@ -455,10 +455,15 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
         seen_usernames = set()
 
         for row in reader:
-            username = (row.get("username") or "").strip()
-            password = row.get("password")
-
-            if not username or password is None:
+            username = (row.get("username") or "").strip();
+            password = (row.get("password") or "").strip();
+            contests = [
+                        contest.strip()
+                        for contest in (row.get("contest") or "").split(",")
+                        if contest.strip()
+                    ]
+            
+            if not username:
                 continue
 
             if username in seen_usernames:
@@ -468,7 +473,53 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
                 .filter(User.username == username)\
                 .first()
 
+            def addParticipation(contest_name : str, username : str):
+                '''
+                    Takes username of the user and its contests list and connects that 
+                    same user to all the mentioned contests.
+                '''
+
+                user = self.sql_session.query(User).filter(User.username == username).first()
+
+                contest = self.sql_session.query(Contest).filter(Contest.name == contest_name).first()
+
+                if user is None or contest is None:
+                    # Nonexisting user/contest
+                    return
+
+                existing = (
+                            self.sql_session.query(Participation)
+                            .filter(Participation.user == user)
+                            .filter(Participation.contest == contest)
+                            .first()
+                        )
+
+                if existing is not None:
+                    # Already in table
+                    return
+                
+                participation = Participation(
+                    user = user,
+                    contest=contest,
+                    hidden=False,
+                    unrestricted=False
+                )
+
+                self.sql_session.add(participation)
+                
+
             if existing_user is not None:
+                if len(contests) == 0:
+                    continue
+
+                # Add user to listed contests.
+                for contest in contests:
+                    addParticipation(contest, username)
+
+                continue
+
+            # New users must have a password.
+            if not password:
                 continue
 
             preferred_languages = [
@@ -488,6 +539,10 @@ class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)
             )
 
             self.sql_session.add(user)
+            if len(contests) != 0:
+                for contest in contests:
+                    addParticipation(contest, username)
+
             seen_usernames.add(username)
 
         if self.try_commit():
