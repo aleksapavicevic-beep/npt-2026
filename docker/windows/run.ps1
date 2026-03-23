@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
-$composeFile = Join-Path $repoRoot "docker\docker-compose.dev.yml"
+$composeFile = Join-Path $scriptDir "docker-compose.dev.yml"
 
 if (-not (Test-Path $composeFile)) {
     throw "Could not find docker-compose.dev.yml at $composeFile"
