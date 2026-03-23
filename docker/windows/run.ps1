@@ -37,10 +37,6 @@ if ([string]::IsNullOrWhiteSpace($safeBranchName)) {
 
 $projectName = "cms-$safeBranchName"
 
-$containerScript = @'
-set -euo pipefail; wait-for-it devdb:5432 -- true; if ! psql --host=devdb --username=postgres --dbname=postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'cmsdb'" | grep -qx 1; then createdb --host=devdb --username=postgres cmsdb; fi; if ! psql --host=devdb --username=postgres --dbname=cmsdb -tAc "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'contests'" | grep -qx 1; then cmsInitDB; fi; cmsLogService 0 & exec cmsResourceService -a ALL 0
-'@
-
 Push-Location $repoRoot
 try {
     Write-Host "Starting CMS dev database with project '$projectName'..."
@@ -55,7 +51,7 @@ try {
     Write-Host ""
     Write-Host "Press Ctrl+C to stop the foreground CMS container."
 
-    & docker compose -p $projectName -f $composeFile run --build --rm --service-ports devcms bash -lc $containerScript
+    & docker compose -p $projectName -f $composeFile run --build --rm --service-ports devcms bash /home/cmsuser/src/docker/windows/start-dev.sh
     exit $LASTEXITCODE
 } finally {
     Pop-Location
