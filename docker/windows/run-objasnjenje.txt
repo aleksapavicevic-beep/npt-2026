@@ -70,3 +70,5 @@ Ideja skripte je jednostavna:
 - da Docker podigne bazu;
 - da se CMS baza inicijalizuje samo ako već nije spremna;
 - da se zatim automatski pokrenu glavni CMS servisi.
+
+PS. Naknadno je dodata i start-dev.sh skripta za Windows kako bi Docker prevazisao line-ending probleme sa .sh fajlovima. Ali run.ps1 ostaje glavni entry point za Windows korisnike.
