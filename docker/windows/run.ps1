@@ -53,6 +53,7 @@ fi
 cmsLogService 0 &
 exec cmsResourceService -a ALL 0
 '@
+$containerScript = ($containerScript -split "`r?`n") -join "`n"
 
 Push-Location $repoRoot
 try {
