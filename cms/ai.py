@@ -75,7 +75,7 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
     # This makes it easier to use free APIs (e.g. HuggingFace API key) without
     # changing the config file.
     openai_key = os.environ.get("OPENAI_API_KEY")
-    hf_key = os.environ.get("HUGGINGFACE_API_KEY")
+    hf_key = os.environ.get("HUGGINGFACE_API_KEY", "").strip()
     enabled = ai_conf.enabled or bool(ai_conf.endpoint) or bool(openai_key) or bool(hf_key)
 
     if not enabled:
@@ -201,7 +201,7 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
     # Otherwise try HuggingFace Inference Providers (router) if an API key is available.
     # Uses the OpenAI-compatible /v1/chat/completions endpoint:
     #   https://huggingface.co/docs/inference-providers#openai-compatible-chat-completions
-    hf_key = os.environ.get("HUGGINGFACE_API_KEY")
+    hf_key = os.environ.get("HUGGINGFACE_API_KEY", "").strip()
     if hf_key:
         model = ai_conf.model or "openai/gpt-oss-20b:fastest"
         headers = {
