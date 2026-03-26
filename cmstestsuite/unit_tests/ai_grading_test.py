@@ -19,6 +19,15 @@ class TestAIGradingHelpers(unittest.TestCase):
         self.assertEqual(rules[0].name, "Use recursion")
         self.assertEqual(rules[0].penalty_multiplier, 0.5)
 
+    def test_infer_rules_from_statement_text_detects_required_recursion_in_local_language(self):
+        rules = cms_ai_grading._infer_rules_from_statement_text(
+            "Izracunati faktorijel broja n. Zadatak rijesiti rekurzivno."
+        )
+
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0].name, "Use recursion")
+        self.assertEqual(rules[0].penalty_multiplier, 0.5)
+
     def test_load_task_ai_grading_config_parses_rules_attachment(self):
         file_cacher = Mock()
         file_cacher.get_file_content.return_value = b"""
@@ -50,6 +59,57 @@ class TestAIGradingHelpers(unittest.TestCase):
         self.assertEqual(len(config.rules), 1)
         self.assertEqual(config.rules[0].name, "Use recursion")
         self.assertEqual(config.rules[0].penalty_multiplier, 0.5)
+
+    @patch("cms.ai_grading._extract_pdf_text")
+    @patch("cms.ai_grading._request_json_from_model")
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "env-key"}, clear=True)
+    def test_load_task_ai_grading_config_infers_rules_from_statement_with_llm(
+        self, mock_request_json_from_model, mock_extract_pdf_text
+    ):
+        mock_extract_pdf_text.return_value = (
+            "Compute factorial of n. The solution must use recursion."
+        )
+        mock_request_json_from_model.return_value = {
+            "problem_context": "Compute factorial of n.",
+            "combine_penalties": "product",
+            "rules": [
+                {
+                    "name": "Use recursion",
+                    "requirement": "The contestant must solve the task using recursion.",
+                    "penalty_multiplier": 0.5,
+                }
+            ],
+        }
+
+        file_cacher = Mock()
+        file_cacher.get_file_content.return_value = b"%PDF fake"
+        task = SimpleNamespace(
+            name="factorial",
+            title="Factorial",
+            attachments={},
+            statements={"en": SimpleNamespace(digest="statement-digest")},
+        )
+
+        with patch.object(
+            cms_ai_grading.config,
+            "ai",
+            SimpleNamespace(
+                enabled=True,
+                provider="openai",
+                endpoint=None,
+                api_key=None,
+                model="gpt-4o-mini",
+                timeout=12.0,
+            ),
+        ):
+            config = cms_ai_grading.load_task_ai_grading_config(task, file_cacher)
+
+        self.assertIsNotNone(config)
+        self.assertEqual(config.problem_context, "Compute factorial of n.")
+        self.assertEqual(config.combine_penalties, "product")
+        self.assertEqual(len(config.rules), 1)
+        self.assertEqual(config.rules[0].name, "Use recursion")
+        mock_request_json_from_model.assert_called_once()
 
     @patch.dict("os.environ", {}, clear=True)
     @patch("cms.ai_grading.requests.post")

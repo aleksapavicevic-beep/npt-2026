@@ -76,6 +76,14 @@ RECURSION_REQUIREMENT_PATTERNS = (
     re.compile(r"\bsolve\s+(?:the\s+problem\s+)?recursively\b", re.IGNORECASE),
     re.compile(r"\bimplement(?:ed)?\s+recursively\b", re.IGNORECASE),
     re.compile(r"\brecursion\s+is\s+required\b", re.IGNORECASE),
+    re.compile(r"\bkoristi(?:ti)?\s+rekurz(?:iju|ivno)\b", re.IGNORECASE),
+    re.compile(r"\bmora(?:te)?\s+koristiti\s+rekurz(?:iju|ivno)\b", re.IGNORECASE),
+    re.compile(r"\bzadatak\s+rije(?:s|š)iti\s+rekurz(?:ivno|ijom)\b", re.IGNORECASE),
+    re.compile(r"\brije(?:s|š)iti\s+rekurz(?:ivno|ijom)\b", re.IGNORECASE),
+    re.compile(r"\bkori(?:s|š)cenje\s+rekurz(?:ije|ivnog\s+pristupa)\b", re.IGNORECASE),
+    re.compile(r"\bkori(?:s|š)ćenje\s+rekurz(?:ije|ivnog\s+pristupa)\b", re.IGNORECASE),
+    re.compile(r"\brekurzija\s+je\s+obavezna\b", re.IGNORECASE),
+    re.compile(r"\brekurzivn[ioa]\s+rje(?:s|š)enje\b", re.IGNORECASE),
 )
 RECURSION_NON_REQUIREMENT_PATTERNS = (
     re.compile(r"\brecursive\s+or\s+iterative\b", re.IGNORECASE),
@@ -84,6 +92,9 @@ RECURSION_NON_REQUIREMENT_PATTERNS = (
     re.compile(r"\beither\s+iterative\s+or\s+recursive\b", re.IGNORECASE),
     re.compile(r"\brecursion\s+or\s+iteration\b", re.IGNORECASE),
     re.compile(r"\biteration\s+or\s+recursion\b", re.IGNORECASE),
+    re.compile(r"\brekurz(?:ija|ivno)\s+ili\s+iterativno\b", re.IGNORECASE),
+    re.compile(r"\biterativno\s+ili\s+rekurz(?:ija|ivno)\b", re.IGNORECASE),
+    re.compile(r"\bmo(?:z|ž)e\s+i\s+rekurzivno\s+i\s+iterativno\b", re.IGNORECASE),
 )
 CONTROL_KEYWORDS = {
     "if",
@@ -222,6 +233,39 @@ def _parse_rule(raw_rule: Any, index: int) -> AIGradingRule:
     )
 
 
+def _config_from_payload(payload: Any) -> AIGradingConfig | None:
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"{AI_GRADING_RULES_FILENAME} must contain a top-level JSON object."
+        )
+
+    if payload.get("enabled", True) is False:
+        return None
+
+    combine_penalties = str(payload.get("combine_penalties", "product")).strip().lower()
+    if combine_penalties not in SUPPORTED_COMBINE_PENALTIES:
+        raise ValueError(
+            "combine_penalties must be one of: "
+            + ", ".join(sorted(SUPPORTED_COMBINE_PENALTIES))
+        )
+
+    raw_rules = payload.get("rules")
+    if not isinstance(raw_rules, list) or len(raw_rules) == 0:
+        raise ValueError(f"{AI_GRADING_RULES_FILENAME} must define a non-empty 'rules' list.")
+
+    rules = tuple(
+        _parse_rule(raw_rule, index)
+        for index, raw_rule in enumerate(raw_rules, start=1)
+    )
+    problem_context = str(payload.get("problem_context", "")).strip()
+
+    return AIGradingConfig(
+        problem_context=problem_context,
+        combine_penalties=combine_penalties,
+        rules=rules,
+    )
+
+
 def _infer_rules_from_statement_text(statement_text: str) -> tuple[AIGradingRule, ...]:
     """Infer common structural rules directly from statement text."""
 
@@ -239,6 +283,60 @@ def _infer_rules_from_statement_text(statement_text: str) -> tuple[AIGradingRule
         )
 
     return ()
+
+
+def _build_statement_inference_prompt(task: Any, statement_text: str) -> tuple[str, str]:
+    system_prompt = (
+        "You extract explicit structural solving requirements from programming contest "
+        "statements. Return only valid JSON with keys: "
+        "'problem_context', optional 'combine_penalties', and 'rules'. "
+        "Each rule must be an object with keys: 'name', 'requirement', optional "
+        "'penalty_multiplier', and optional 'languages'. "
+        "Extract only requirements that are explicitly stated in the statement, such as "
+        "mandatory recursion, dynamic programming, divide-and-conquer, required data "
+        "structures, or forbidden/required approaches. "
+        "Do not invent constraints that are only implied by the problem. "
+        "If the statement contains no explicit structural or algorithmic requirement, "
+        "return {'problem_context': <brief summary>, 'rules': []}."
+    )
+
+    prompt = "\n".join(
+        [
+            f"Task name: {getattr(task, 'name', '<unknown>')}",
+            f"Task title: {getattr(task, 'title', '<unknown>')}",
+            "",
+            "Statement text:",
+            statement_text[:24000],
+            "",
+            "Return a normalized JSON object for AI grading. "
+            "Use concise requirement descriptions and default penalty_multiplier 0.5 "
+            "unless the statement explicitly suggests otherwise.",
+        ]
+    )
+
+    return system_prompt, prompt
+
+
+def _infer_ai_grading_config_from_statement_with_llm(
+    task: Any, statement_text: str
+) -> AIGradingConfig | None:
+    if not _ai_configured():
+        return None
+
+    system_prompt, prompt = _build_statement_inference_prompt(task, statement_text)
+    raw_result = _request_json_from_model(system_prompt, prompt)
+    if not isinstance(raw_result, dict):
+        raise cms_ai.AIError("Statement inference did not return a JSON object")
+    rules = raw_result.get("rules")
+    if not isinstance(rules, list) or len(rules) == 0:
+        return None
+
+    payload = {
+        "problem_context": raw_result.get("problem_context", ""),
+        "combine_penalties": raw_result.get("combine_penalties", "product"),
+        "rules": rules,
+    }
+    return _config_from_payload(payload)
 
 
 def _load_task_ai_grading_config_from_statement(
@@ -263,6 +361,17 @@ def _load_task_ai_grading_config_from_statement(
         return None
 
     merged_text = "\n\n".join(statement_texts)
+    try:
+        inferred_config = _infer_ai_grading_config_from_statement_with_llm(task, merged_text)
+    except cms_ai.AIError:
+        logger.exception(
+            "Failed to infer AI grading configuration from statement for task %s",
+            getattr(task, "name", "<unknown>"),
+        )
+    else:
+        if inferred_config is not None:
+            return inferred_config
+
     rules = _infer_rules_from_statement_text(merged_text)
     if len(rules) == 0:
         return None
@@ -282,33 +391,7 @@ def load_task_ai_grading_config(task: Any, file_cacher: "FileCacher") -> AIGradi
         return _load_task_ai_grading_config_from_statement(task, file_cacher)
 
     payload = json.loads(_decode_text(file_cacher.get_file_content(attachment.digest)))
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"{AI_GRADING_RULES_FILENAME} must contain a top-level JSON object."
-        )
-
-    if payload.get("enabled", True) is False:
-        return None
-
-    combine_penalties = str(payload.get("combine_penalties", "product")).strip().lower()
-    if combine_penalties not in SUPPORTED_COMBINE_PENALTIES:
-        raise ValueError(
-            "combine_penalties must be one of: "
-            + ", ".join(sorted(SUPPORTED_COMBINE_PENALTIES))
-        )
-
-    raw_rules = payload.get("rules")
-    if not isinstance(raw_rules, list) or len(raw_rules) == 0:
-        raise ValueError(f"{AI_GRADING_RULES_FILENAME} must define a non-empty 'rules' list.")
-
-    rules = tuple(_parse_rule(raw_rule, index) for index, raw_rule in enumerate(raw_rules, start=1))
-    problem_context = str(payload.get("problem_context", "")).strip()
-
-    return AIGradingConfig(
-        problem_context=problem_context,
-        combine_penalties=combine_penalties,
-        rules=rules,
-    )
+    return _config_from_payload(payload)
 
 
 def _is_rule_applicable(rule: AIGradingRule, submission_language: str | None) -> bool:

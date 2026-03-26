@@ -28,6 +28,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libyaml-dev
         mono-mcs
         php-cli
+        poppler-utils
         postgresql-client
         pypy3
         python3
