@@ -417,6 +417,47 @@ class SubmissionResult(Base):
         ARRAY(String),
         nullable=True)
 
+    @property
+    def score_type_score_details(self) -> object | None:
+        """Return score details in the shape expected by the score type."""
+
+        from cms.ai_grading import unwrap_score_details
+
+        return unwrap_score_details(self.score_details)
+
+    @property
+    def public_score_type_score_details(self) -> object | None:
+        """Return public score details in the shape expected by the score type."""
+
+        from cms.ai_grading import unwrap_score_details
+
+        return unwrap_score_details(self.public_score_details)
+
+    @property
+    def ai_grading_details(self) -> dict | None:
+        """Return the attached AI grading summary, if present."""
+
+        return (
+            self.score_ai_grading_details
+            or self.public_ai_grading_details
+        )
+
+    @property
+    def score_ai_grading_details(self) -> dict | None:
+        """Return the private AI grading summary, if present."""
+
+        from cms.ai_grading import extract_ai_grading_details
+
+        return extract_ai_grading_details(self.score_details)
+
+    @property
+    def public_ai_grading_details(self) -> dict | None:
+        """Return the public AI grading summary, if present."""
+
+        from cms.ai_grading import extract_ai_grading_details
+
+        return extract_ai_grading_details(self.public_score_details)
+
     # These one-to-many relationships are the reversed directions of
     # the ones defined in the "child" classes using foreign keys.
 

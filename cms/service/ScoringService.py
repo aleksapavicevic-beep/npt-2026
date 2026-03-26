@@ -28,7 +28,9 @@
 import logging
 
 from cms import ServiceCoord, config
+from cms.ai_grading import apply_ai_grading_to_scores
 from cms.db import SessionGen, Submission, Dataset, get_submission_results
+from cms.db.filecacher import FileCacher
 from cms.io import Executor, TriggeredService, rpc_method
 from cms.io.priorityqueue import QueueEntry
 from cmscommon.datetime import make_datetime
@@ -39,9 +41,10 @@ logger = logging.getLogger(__name__)
 
 
 class ScoringExecutor(Executor[ScoringOperation]):
-    def __init__(self, proxy_service):
+    def __init__(self, proxy_service, file_cacher):
         super().__init__()
         self.proxy_service = proxy_service
+        self.file_cacher = file_cacher
 
     def execute(self, entry: QueueEntry[ScoringOperation]):
         """Assign a score to a submission result.
@@ -101,6 +104,20 @@ class ScoringExecutor(Executor[ScoringOperation]):
                 submission_result.ranking_score_details = \
                 score_type.compute_score(submission_result)
 
+            submission_result.score, \
+                submission_result.score_details, \
+                submission_result.public_score, \
+                submission_result.public_score_details = \
+                apply_ai_grading_to_scores(
+                    task=submission.task,
+                    submission=submission,
+                    file_cacher=self.file_cacher,
+                    score=submission_result.score,
+                    score_details=submission_result.score_details,
+                    public_score=submission_result.public_score,
+                    public_score_details=submission_result.public_score_details,
+                )
+
             if submission_result.scored_at is None:
                 submission_result.scored_at = make_datetime()
 
@@ -140,8 +157,9 @@ class ScoringService(TriggeredService[ScoringOperation, ScoringExecutor]):
         self.proxy_service = self.connect_to(
             ServiceCoord("ProxyService", 0),
             must_be_present=ranking_enabled)
+        self.file_cacher = FileCacher(self)
 
-        self.add_executor(ScoringExecutor(self.proxy_service))
+        self.add_executor(ScoringExecutor(self.proxy_service, self.file_cacher))
         self.start_sweeper(347.0)
 
     def _missing_operations(self):

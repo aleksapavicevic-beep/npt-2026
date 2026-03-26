@@ -274,7 +274,7 @@ class SubmissionStatusHandler(ContestHandler):
                         round(sr.public_score, task.score_precision)
                     data["public_score_message"] = score_type.format_score(
                         sr.public_score, score_type.max_public_score,
-                        sr.public_score_details, task.score_precision,
+                        sr.public_score_type_score_details, task.score_precision,
                         translation=self.translation)
             if score_type.max_public_score < score_type.max_score:
                 data["max_score"] = \
@@ -286,7 +286,7 @@ class SubmissionStatusHandler(ContestHandler):
                         round(sr.score, task.score_precision)
                     data["score_message"] = score_type.format_score(
                         sr.score, score_type.max_score,
-                        sr.score_details, task.score_precision,
+                        sr.score_type_score_details, task.score_precision,
                         translation=self.translation)
 
         self.write(data)
@@ -312,14 +312,17 @@ class SubmissionDetailsHandler(ContestHandler):
         score_type = task.active_dataset.score_type_object
 
         details = None
+        ai_grading = None
         if sr is not None and sr.scored():
             # During analysis mode we show the full feedback regardless of
             # what the task says.
             is_analysis_mode = self.r_params["actual_phase"] == 3
             if submission.tokened() or is_analysis_mode:
-                raw_details = sr.score_details
+                raw_details = sr.score_type_score_details
+                ai_grading = sr.score_ai_grading_details
             else:
-                raw_details = sr.public_score_details
+                raw_details = sr.public_score_type_score_details
+                ai_grading = sr.public_ai_grading_details
 
             if is_analysis_mode:
                 feedback_level = FEEDBACK_LEVEL_FULL
@@ -329,8 +332,13 @@ class SubmissionDetailsHandler(ContestHandler):
             details = score_type.get_html_details(
                 raw_details, feedback_level, translation=self.translation)
 
-        self.render("submission_details.html", sr=sr, details=details,
-                    **self.r_params)
+        self.render(
+            "submission_details.html",
+            sr=sr,
+            details=details,
+            ai_grading=ai_grading,
+            **self.r_params,
+        )
 
 
 class SubmissionFileHandler(FileHandler):

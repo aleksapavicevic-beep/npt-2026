@@ -201,7 +201,9 @@ listen_port = 8811
 
 # Optional AI service configuration. If enabled, CMS can use the configured
 # endpoint to generate test cases and sample solutions from a natural-language
-# description of a problem.
+# description of a problem. The same configuration is also used for optional
+# AI-based submission requirement grading when a task has an internal
+# `cms_ai_grading_rules.json` attachment.
 #
 # You can use one of these modes:
 # * [ai].endpoint: call your own server (or a third-party service) that returns
@@ -213,13 +215,16 @@ listen_port = 8811
 # Example using OpenAI:
 #[ai]
 #enabled = true
+#provider = "openai"
 #model = "gpt-3.5-turbo"
+#api_key = "sk-..."  # or set OPENAI_API_KEY
 #timeout = 60.0
 #
 # Example using HuggingFace (requires HUGGINGFACE_API_KEY env var):
 #[ai]
 #enabled = true
+#provider = "huggingface"
 #model = "gpt2"
+#api_key = "hf_..."  # or set HUGGINGFACE_API_KEY
 #timeout = 60.0
 #chat_id = "..."
-

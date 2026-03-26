@@ -141,6 +141,33 @@ class TestScoringService(DatabaseMixin, unittest.TestCase):
         self.score_type.compute_score.assert_not_called()
         self.assertEqual(current_time, sr.scored_at)
 
+    @patch("cms.service.ScoringService.apply_ai_grading_to_scores")
+    def test_new_evaluation_applies_ai_grading_adjustments(self, mock_apply_ai_grading):
+        """AI grading can adjust the final stored score after testcase scoring."""
+
+        sr = self.new_sr_to_score()
+        adjusted_scores = (
+            float(self.score_info[0]) / 2.0,
+            {"ai": "wrapped"},
+            float(self.score_info[2]) / 2.0,
+            {"ai": "wrapped-public"},
+        )
+        mock_apply_ai_grading.return_value = adjusted_scores
+        self.session.commit()
+
+        service = ScoringService(0)
+        service.new_evaluation(sr.submission_id, sr.dataset_id)
+
+        gevent.sleep(0.1)
+
+        self.session.expire(sr)
+        self.assertEqual(sr.score, adjusted_scores[0])
+        self.assertEqual(sr.score_details, adjusted_scores[1])
+        self.assertEqual(sr.public_score, adjusted_scores[2])
+        self.assertEqual(sr.public_score_details, adjusted_scores[3])
+        self.assertEqual(sr.ranking_score_details, self.score_info[4])
+        mock_apply_ai_grading.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

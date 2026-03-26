@@ -56,6 +56,81 @@ class AIError(Exception):
     """Raised when the AI service cannot complete the request."""
 
 
+def _provider_selected(configured_provider: str | None, expected: str) -> bool:
+    """Return whether a provider was explicitly selected."""
+
+    if configured_provider is None:
+        return False
+    normalized = configured_provider.strip().lower()
+    aliases = {
+        "openai": {"openai"},
+        "huggingface": {"huggingface", "hugging_face", "hf"},
+    }
+    return normalized in aliases[expected]
+
+
+def _extract_json_object(text: str) -> Dict[str, Any]:
+    """Parse a JSON object from a model response.
+
+    Models often wrap JSON in code fences or add a short preamble/postamble.
+    """
+
+    candidates = [text.strip()]
+    stripped = text.strip()
+
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 3:
+            candidates.append("\n".join(lines[1:-1]).strip())
+
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        candidates.append(stripped[start : end + 1])
+
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        try:
+            result = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(result, dict):
+            return result
+
+    raise AIError("Model response did not contain a valid JSON object")
+
+
+def _raise_for_status(resp: requests.Response, provider: str) -> None:
+    """Raise AIError with a more actionable message on provider failures."""
+
+    try:
+        resp.raise_for_status()
+    except requests.HTTPError as exc:
+        details = None
+        try:
+            data = resp.json()
+            if isinstance(data, dict):
+                error = data.get("error")
+                if isinstance(error, dict):
+                    details = error.get("message") or error.get("type")
+                elif error:
+                    details = str(error)
+        except ValueError:
+            pass
+
+        if details is None:
+            details = resp.text.strip()
+        if details:
+            details = details[:300]
+            raise AIError(
+                f"{provider} request failed ({resp.status_code}): {details}"
+            ) from exc
+        raise AIError(f"{provider} request failed ({resp.status_code})") from exc
+
+
 def generate_from_prompt(prompt: str) -> Dict[str, Any]:
     """Generate a test-suite & a sample solution from a natural-language prompt.
 
@@ -70,12 +145,17 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
     """
 
     ai_conf = config.ai
+    provider = getattr(ai_conf, "provider", None)
 
     # Allow enabling via env vars even if the config file has enabled=false.
     # This makes it easier to use free APIs (e.g. HuggingFace API key) without
     # changing the config file.
     openai_key = os.environ.get("OPENAI_API_KEY")
     hf_key = os.environ.get("HUGGINGFACE_API_KEY")
+    if ai_conf.api_key and _provider_selected(provider, "openai") and not openai_key:
+        openai_key = ai_conf.api_key
+    if ai_conf.api_key and _provider_selected(provider, "huggingface") and not hf_key:
+        hf_key = ai_conf.api_key
     enabled = ai_conf.enabled or bool(ai_conf.endpoint) or bool(openai_key) or bool(hf_key)
 
     if not enabled:
@@ -124,7 +204,6 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
             raise AIError("Invalid response from AI endpoint") from exc
 
     # Otherwise, try OpenAI API if an API key is available.
-    openai_key = ai_conf.api_key or os.environ.get("OPENAI_API_KEY")
     if openai_key:
         openai_model = ai_conf.model or "gpt-3.5-turbo"
         payload = {
@@ -150,15 +229,17 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
                 headers=headers,
                 timeout=ai_conf.timeout,
             )
-            resp.raise_for_status()
+            _raise_for_status(resp, "OpenAI")
         except Exception as exc:
+            if isinstance(exc, AIError):
+                raise
             logger.exception("Failed to contact OpenAI")
             raise AIError("OpenAI request failed") from exc
 
         try:
             data = resp.json()
             content = data["choices"][0]["message"]["content"]
-            result = json.loads(content)
+            result = _extract_json_object(content)
 
             if isinstance(result, dict):
                 meta = result.setdefault("meta", {})
@@ -173,7 +254,6 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
     # Otherwise try HuggingFace Inference Providers (router) if an API key is available.
     # Uses the OpenAI-compatible /v1/chat/completions endpoint:
     #   https://huggingface.co/docs/inference-providers#openai-compatible-chat-completions
-    hf_key = os.environ.get("HUGGINGFACE_API_KEY")
     if hf_key:
         model = ai_conf.model or "openai/gpt-oss-20b:fastest"
         headers = {
@@ -203,26 +283,17 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
                 headers=headers,
                 timeout=ai_conf.timeout,
             )
-            resp.raise_for_status()
+            _raise_for_status(resp, "HuggingFace")
         except Exception as exc:
+            if isinstance(exc, AIError):
+                raise
             logger.exception("Failed to contact HuggingFace Inference Providers endpoint")
             raise AIError("HuggingFace request failed") from exc
 
         try:
             data = resp.json()
             content = data["choices"][0]["message"]["content"]
-
-            # Attempt to parse JSON from the output.
-            try:
-                result = json.loads(content)
-            except Exception:
-                # Try to find a JSON substring.
-                start = content.find("{")
-                end = content.rfind("}")
-                if start != -1 and end != -1 and end > start:
-                    result = json.loads(content[start : end + 1])
-                else:
-                    raise
+            result = _extract_json_object(content)
 
             # Ensure we always expose what model & provider were used.
             if isinstance(result, dict):
