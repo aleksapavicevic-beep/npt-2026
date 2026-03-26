@@ -132,7 +132,35 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
             "messages": [
                 {
                     "role": "system",
-                    "content": "You generate programming contest tasks. Respond with JSON containing keys: tests (list of {input, output}), solution (string), and optional meta.",
+                    "content": (
+                        "Return exactly one valid JSON object and no other text. "
+                        "The JSON must contain these keys: "
+                        '"tests" (an array of at least 3 objects, each with string fields '
+                        '"input" and "output"), '
+                        '"solution" (a string containing only the complete source file in the required language), '
+                        'and optionally "meta" (an object). '
+                        "Each test case must be correct and internally consistent. "
+                        'Each "input" must contain the full raw contest input for one test case, '
+                        'and each "output" must contain the exact expected output for that input. '
+                        '"solution" must contain only code and must be a complete, compilable program '
+                        "with all necessary imports/includes, declarations, helper functions, and the full entry point. "
+                        "The solution must be as simple, clean, and beginner-friendly as possible. "
+                        "Strongly prefer the most straightforward C approach over clever, abstract, compressed, or highly optimized solutions unless the problem strictly requires otherwise. "
+                        "Use simple control flow, simple data structures, clear step-by-step logic, and readable variable names. "
+                        "Avoid advanced techniques, unnecessary abstractions, macros, tricky syntax, recursion when an iterative solution is simpler, and any feature that makes the code harder for a beginner to understand. "
+                        "Keep the code clean and minimal, but fully correct. "
+                        "Use the latest stable version of the required programming language. "
+                        "If the problem statement does not explicitly require a language, use C. "
+                        "If multiple languages are possible, choose C. "
+                        "Generate the solution in C whenever allowed. "
+                        "Assume C by default and strongly prefer C unless the task explicitly forbids it. "
+                        "Do not use Python unless the problem explicitly requires Python. "
+                        'Never output pseudocode. Never output explanation text inside "solution". '
+                        "If code is returned in a language other than the required one or default C, the response is invalid. "
+                        "Output must be strictly valid JSON only. "
+                        "Do not include markdown fences, comments outside the JSON, placeholders, or any extra text. "
+                        'Problem: """{problem_statement}"""'
+                    ),
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -186,8 +214,28 @@ def generate_from_prompt(prompt: str) -> Dict[str, Any]:
                 {
                     "role": "system",
                     "content": (
-                        "You are a programming contest generator. Respond with valid JSON containing keys: "
-                        "tests (list of {input, output}), solution (string), and optional meta."
+                        "Return exactly one valid JSON object and no other text. "
+                        "The JSON must contain these keys: "
+                        '"tests" (an array of at least 3 objects, each with string fields '
+                        '"input" and "output"), '
+                        '"solution" (a string containing only the complete source file in the required language), '
+                        'and optionally "meta" (an object). '
+                        "Each test case must be correct and internally consistent. "
+                        'Each "input" must contain the full raw contest input for one test case, '
+                        'and each "output" must contain the exact expected output for that input. '
+                        '"solution" must contain only code and must be a complete, compilable program. '
+                        "Unless the problem explicitly requires another language, generate the solution in C. "
+                        "When using C, use a traditional educational C style: simple procedural code, standard headers, explicit logic, clear variable names, simple loops, simple conditionals, arrays, and basic helper functions only when useful. "
+                        "Prefer the simplest correct approach that a beginner would understand immediately. "
+                        "Do not use clever tricks, compressed one-liners, heavy abstractions, advanced optimizations, unnecessary macros, recursion if iteration is simpler, or anything that makes the code look less like classic plain C. "
+                        "Do not use C++ features or C++ syntax. "
+                        "Do not use Python unless the problem explicitly requires Python. "
+                        "Never output pseudocode. "
+                        'Never output explanation text inside "solution". '
+                        'If C is allowed, "solution" must be plain, traditional, readable C code. '
+                        "Output must be strictly valid JSON only. "
+                        "Do not include markdown fences, comments outside the JSON, placeholders, or any extra text. "
+                        'Problem: """{problem_statement}"""'
                     ),
                 },
                 {"role": "user", "content": prompt},
