@@ -9,8 +9,7 @@
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
   <div class="form_group">
-    <label for="prompt">Problem description</label>
-    <textarea id="prompt" name="prompt" rows="12" cols="80" required>{{ prompt|default('') }}</textarea>
+    <textarea id="prompt" name="prompt" rows="12" cols="80" required placeholder="Describe the problem (e.g. print even numbers from 1 to 10)">{{ prompt|default('') }}</textarea>
   </div>
   <div class="form_group">
     <input type="submit" value="Generate examples and solution" />
