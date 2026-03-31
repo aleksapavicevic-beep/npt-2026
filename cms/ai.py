@@ -78,6 +78,7 @@ def _build_system_prompt(mode: str) -> str:
         'Each "input" must contain the full raw contest input for one test case, '
         'and each "output" must contain the exact expected output for that input. '
         '"solution" must contain only code and must be a complete, compilable program. '
+        "The code must be properly formatted across multiple lines with standard indentation and line breaks, as written by a real programmer. Do not put the entire code on a single line. "
         "If the problem statement does not explicitly require a language, use C. "
         "Generate the simplest correct beginner-friendly solution. "
         "Output must be strictly valid JSON only. "
