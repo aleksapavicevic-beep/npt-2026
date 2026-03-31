@@ -127,6 +127,32 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             return
 
         action = self.get_argument("action", "")
+
+        if action == "play":
+            try:
+                result = cms_ai.generate_from_prompt(prompt, mode="tests_only")
+            except cms_ai.AIError as error:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI generation failed",
+                    str(error)
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            self.r_params = self.render_params()
+            self.r_params["prompt"] = prompt
+            self.r_params["ai_result"] = {
+                "tests": result.get("tests", []),
+                "solution": "",
+                "meta": result.get("meta", {}),
+                "raw": result,
+                "show_outputs": False,
+                "can_create_task": False,
+            }
+            self.render("generate_task.html", **self.r_params)
+            return
+
         if action == "create_task":
             task_name = self.get_argument("task_name", "").strip()
             title = self.get_argument("title", "").strip() or task_name
@@ -150,7 +176,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 return
 
             try:
-                result = cms_ai.generate_from_prompt(prompt)
+                result = cms_ai.generate_from_prompt(prompt, mode="full")
             except cms_ai.AIError as error:
                 self.service.add_notification(
                     make_datetime(),
@@ -223,8 +249,13 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             return
 
         # Default action: just generate and preview results.
+        existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
+
         try:
-            result = cms_ai.generate_from_prompt(prompt)
+            if existing_inputs:
+                result = cms_ai.generate_outputs_and_solution_from_inputs(prompt, existing_inputs)
+            else:
+                result = cms_ai.generate_from_prompt(prompt, mode="full")
         except cms_ai.AIError as error:
             self.service.add_notification(
                 make_datetime(),
@@ -242,6 +273,8 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             "solution": result.get("solution", ""),
             "meta": result.get("meta", {}),
             "raw": result,
+            "show_outputs": True,
+            "can_create_task": True,
         }
         self.render("generate_task.html", **self.r_params)
 
