@@ -27,6 +27,9 @@
 
 import logging
 import traceback
+import os
+import tempfile
+import subprocess
 
 import collections
 try:
@@ -43,6 +46,72 @@ from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
 
 logger = logging.getLogger(__name__)
+
+
+def run_c_code_on_input(source_code, input_text):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        source_path = os.path.join(tmpdir, "main.c")
+        binary_path = os.path.join(tmpdir, "main")
+
+        with open(source_path, "w", encoding="utf-8") as f:
+            f.write(source_code)
+
+        try:
+            compile_result = subprocess.run(
+                ["gcc", source_path, "-O2", "-std=c11", "-o", binary_path],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=10,
+            )
+        except Exception as error:
+            return {
+                "ok": False,
+                "stage": "compile",
+                "output": str(error),
+            }
+
+        if compile_result.returncode != 0:
+            return {
+                "ok": False,
+                "stage": "compile",
+                "output": compile_result.stderr,
+            }
+
+        try:
+            run_result = subprocess.run(
+                [binary_path],
+                input=input_text,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=2,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "stage": "run",
+                "output": "Execution timed out.",
+            }
+        except Exception as error:
+            return {
+                "ok": False,
+                "stage": "run",
+                "output": str(error),
+            }
+
+        if run_result.returncode != 0:
+            return {
+                "ok": False,
+                "stage": "run",
+                "output": run_result.stderr,
+            }
+
+        return {
+            "ok": True,
+            "stage": "done",
+            "output": run_result.stdout,
+        }
 
 
 class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
@@ -109,16 +178,19 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params = self.render_params()
         self.r_params["prompt"] = ""
         self.r_params["ai_result"] = None
+        self.r_params["comparison_rows"] = []
+        self.r_params["compile_error"] = None
         self.render("generate_task.html", **self.r_params)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self):
         prompt = self.get_argument("prompt", "").strip()
+
         if not prompt:
             self.service.add_notification(
                 make_datetime(),
                 "Invalid input",
-                "Please provide a problem description to generate a task."
+                "Please provide a problem description or source code."
             )
             self.redirect(self.url("tasks", "generate"))
             return
@@ -139,12 +211,79 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
             self.r_params = self.render_params()
             self.r_params["prompt"] = prompt
+            self.r_params["comparison_rows"] = []
+            self.r_params["compile_error"] = None
             self.r_params["ai_result"] = {
                 "tests": result.get("tests", []),
                 "solution": "",
                 "meta": result.get("meta", {}),
                 "raw": result,
                 "show_outputs": False,
+                "can_create_task": False,
+            }
+            self.render("generate_task.html", **self.r_params)
+            return
+
+        if action == "run_user_code":
+            code = prompt
+            existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
+
+            if not existing_inputs:
+                self.service.add_notification(
+                    make_datetime(),
+                    "No test cases",
+                    "Generate test cases first using Play."
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            try:
+                result = cms_ai.generate_outputs_and_solution_from_inputs(
+                    "Use the provided code and inputs only for output comparison.",
+                    existing_inputs,
+                )
+            except cms_ai.AIError as error:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI generation failed",
+                    str(error)
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            tests = result.get("tests", [])
+            comparison_rows = []
+            compile_error = None
+
+            for test in tests:
+                input_text = test.get("input", "")
+                ai_output = test.get("output", "")
+
+                run_result = run_c_code_on_input(code, input_text)
+
+                if not run_result["ok"]:
+                    compile_error = run_result["output"]
+                    break
+
+                user_output = run_result["output"]
+
+                comparison_rows.append({
+                    "input": input_text,
+                    "user_output": user_output,
+                    "ai_output": ai_output,
+                    "matches": user_output.strip() == ai_output.strip(),
+                })
+
+            self.r_params = self.render_params()
+            self.r_params["prompt"] = prompt
+            self.r_params["comparison_rows"] = comparison_rows
+            self.r_params["compile_error"] = compile_error
+            self.r_params["ai_result"] = {
+                "tests": tests,
+                "solution": "",
+                "meta": result.get("meta", {}),
+                "raw": result,
+                "show_outputs": True,
                 "can_create_task": False,
             }
             self.render("generate_task.html", **self.r_params)
@@ -267,6 +406,8 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
         self.r_params = self.render_params()
         self.r_params["prompt"] = prompt
+        self.r_params["comparison_rows"] = []
+        self.r_params["compile_error"] = None
         self.r_params["ai_result"] = {
             "tests": result.get("tests", []),
             "solution": result.get("solution", ""),

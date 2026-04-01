@@ -8,8 +8,9 @@
 
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
+
   <div class="form_group">
-    <textarea id="prompt" name="prompt" rows="12" cols="80" required placeholder="Describe the problem (e.g. print even numbers from 1 to 10)">{{ prompt|default('') }}</textarea>
+    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem or paste user code here...">{{ prompt|default('') }}</textarea>
   </div>
 
   {% if ai_result and ai_result.tests %}
@@ -21,6 +22,7 @@
   <div class="form_group">
     <button type="submit" name="action" value="play">Play</button>
     <button type="submit" name="action" value="generate_all">Generate examples and solution</button>
+    <button type="submit" name="action" value="run_user_code">Run user code</button>
   </div>
 </form>
 
@@ -69,6 +71,41 @@
   {% if ai_result.solution %}
     <h3>Sample solution</h3>
     <pre>{{ ai_result.solution }}</pre>
+  {% endif %}
+
+  {% if compile_error %}
+    <h3>Compilation / runtime error</h3>
+    <pre>{{ compile_error }}</pre>
+  {% endif %}
+
+  {% if comparison_rows %}
+    <h3>User output vs AI output</h3>
+    <table class="bordered">
+      <thead>
+        <tr>
+          <th>Input</th>
+          <th>User output</th>
+          <th>AI output</th>
+          <th>Match</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in comparison_rows %}
+        <tr>
+          <td><pre>{{ row.input }}</pre></td>
+          <td><pre>{{ row.user_output }}</pre></td>
+          <td><pre>{{ row.ai_output }}</pre></td>
+          <td>
+            {% if row.matches %}
+              Yes
+            {% else %}
+              No
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
   {% endif %}
 
   {% if ai_result.can_create_task %}
