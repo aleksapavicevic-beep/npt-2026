@@ -6,6 +6,39 @@
   <h1>Generate task from description</h1>
 </div>
 
+<details class="info_box" style="margin-bottom: 16px;">
+  <summary style="cursor: pointer; font-weight: bold;">How to use</summary>
+  <div style="margin-top: 10px;">
+    <p>
+      First, enter a problem description in the input field
+      (for example: <em>"check if a number is odd"</em>).
+      Then click <strong>Play</strong> to generate test inputs for that problem.
+    </p>
+
+    <p>
+      Optionally, you can click <strong>Generate examples and solution</strong>
+      to see the expected outputs and a sample solution.
+    </p>
+
+    <p>
+      After that, remove the problem description from the input field and paste
+      your code instead.
+    </p>
+
+    <p>
+      Finally, click <strong>Run user code</strong>. The system will run your
+      program on the generated inputs and compare your output with the AI output
+      in a table.
+    </p>
+
+    <p>
+      <strong>Important:</strong> You must click <strong>Play</strong> first to
+      generate test cases. If you skip this step,
+      <strong>Run user code</strong> will not work properly.
+    </p>
+  </div>
+</details>
+
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
 
