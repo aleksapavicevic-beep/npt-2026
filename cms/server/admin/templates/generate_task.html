@@ -11,8 +11,16 @@
   <div class="form_group">
     <textarea id="prompt" name="prompt" rows="12" cols="80" required placeholder="Describe the problem (e.g. print even numbers from 1 to 10)">{{ prompt|default('') }}</textarea>
   </div>
+
+  {% if ai_result and ai_result.tests %}
+    {% for test in ai_result.tests %}
+      <input type="hidden" name="existing_input" value="{{ test.input|e }}" />
+    {% endfor %}
+  {% endif %}
+  
   <div class="form_group">
-    <input type="submit" value="Generate examples and solution" />
+    <button type="submit" name="action" value="play">Play</button>
+    <button type="submit" name="action" value="generate_all">Generate examples and solution</button>
   </div>
 </form>
 
@@ -40,14 +48,18 @@
       <thead>
         <tr>
           <th>Input</th>
-          <th>Output</th>
+          {% if ai_result.show_outputs %}
+            <th>Output</th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
       {% for test in ai_result.tests %}
         <tr>
           <td><pre>{{ test.input }}</pre></td>
-          <td><pre>{{ test.output }}</pre></td>
+          {% if ai_result.show_outputs %}
+            <td><pre>{{ test.output }}</pre></td>
+          {% endif %}
         </tr>
       {% endfor %}
       </tbody>
@@ -59,27 +71,35 @@
     <pre>{{ ai_result.solution }}</pre>
   {% endif %}
 
-  <h3>Create a new task from this output</h3>
-  <form action="{{ url("tasks", "generate") }}" method="POST">
-    {{ xsrf_form_html|safe }}
-    <input type="hidden" name="action" value="create_task" />
-    <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
+  {% if ai_result.can_create_task %}
+    <h3>Create a new task from this output</h3>
+    <form action="{{ url("tasks", "generate") }}" method="POST">
+      {{ xsrf_form_html|safe }}
+      <input type="hidden" name="action" value="create_task" />
+      <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
 
-    <div class="form_group">
-      <label for="task_name">Task internal name (unique)</label>
-      <input id="task_name" name="task_name" type="text" required />
-    </div>
+      {% if ai_result.tests %}
+        {% for test in ai_result.tests %}
+          <input type="hidden" name="existing_input" value="{{ test.input|e }}" />
+        {% endfor %}
+      {% endif %}
 
-    <div class="form_group">
-      <label for="title">Task title</label>
-      <input id="title" name="title" type="text" />
-      <div class="hint">If blank, the internal name will be used.</div>
-    </div>
+      <div class="form_group">
+        <label for="task_name">Task internal name (unique)</label>
+        <input id="task_name" name="task_name" type="text" required />
+      </div>
 
-    <div class="form_group">
-      <input type="submit" value="Create task" />
-    </div>
-  </form>
+      <div class="form_group">
+        <label for="title">Task title</label>
+        <input id="title" name="title" type="text" />
+        <div class="hint">If blank, the internal name will be used.</div>
+      </div>
+
+      <div class="form_group">
+        <input type="submit" value="Create task" />
+      </div>
+    </form>
+  {% endif %}
 
   {% if ai_result.raw %}
     <h3>Raw response</h3>
