@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get upgrade -y
     PACKAGES=(
         build-essential
-        cppreference-doc-en-html
+        #cppreference-doc-en-htmld
         curl
         default-jdk-headless
         fp-compiler
@@ -28,6 +28,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libyaml-dev
         mono-mcs
         php-cli
+        poppler-utils
         postgresql-client
         pypy3
         python3
@@ -84,7 +85,7 @@ ENV PATH="/home/cmsuser/cms/bin:$PATH"
 
 COPY --chown=cmsuser:cmsuser . /home/cmsuser/src
 
-RUN --mount=type=cache,target=/home/cmsuser/.cache/pip,uid=1001 ./install.py cms --devel
+RUN --mount=type=cache,target=/home/cmsuser/.cache/pip,uid=1001 ./install.py cms --devel --editable
 
 RUN <<EOF
 #!/bin/bash -ex

@@ -162,8 +162,11 @@ class TelegramBotConfig:
 @dataclass()
 class AIConfig:
     enabled: bool = False
+    # Optional provider selector when using api_key/model without a fully
+    # custom endpoint. Supported values are "openai" and "huggingface".
+    provider: str | None = None
     # A generic HTTP endpoint that accepts JSON with a `prompt` field and
-    # returns a JSON object with, at minimum, a `content` field.
+    # returns a JSON object with keys like `tests`, `solution`, and `meta`.
     endpoint: str | None = None
     api_key: str | None = None
     model: str | None = None

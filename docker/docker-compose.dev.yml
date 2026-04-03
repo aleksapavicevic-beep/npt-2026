@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
-      - "../.dev/postgres-data:/var/lib/postgresql/data"
+      - "postgres-data:/var/lib/postgresql/data"
 
   devcms:
     build: ..
@@ -24,3 +24,6 @@ services:
       - 8888:8888
       - 8889:8889
       - 8890:8890
+
+volumes:
+  postgres-data:

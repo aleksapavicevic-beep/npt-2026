@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block core %}
+
+<h2 id="title_general_info" class="toggling_on">Import users</h2>
+
+<form enctype="multipart/form-data" action="{{ url("users", "import") }}" method="POST">
+{{ xsrf_form_html|safe }}
+<span class="info" title="CSV file containing username, password, [first_name], [last_name], [...]."></span>
+          File:
+          <input type="file" name="users" accept=".csv">
+        <input type="submit">
+</form>
+
+{% endblock core %}

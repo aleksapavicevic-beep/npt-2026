@@ -118,6 +118,13 @@ $("select[name=task_type_{{ dataset.id }}]").change(function() {
               </div>
             {% endfor %}
           {% endif %}
+          <div style="margin-top: 8px;">
+            {% if ai_grading_rules_filename in task.attachments %}
+              AI requirement grading is enabled through <code>{{ ai_grading_rules_filename }}</code>.
+            {% else %}
+              Upload a hidden attachment named <code>{{ ai_grading_rules_filename }}</code> to enable AI requirement grading for this task.
+            {% endif %}
+          </div>
         </td>
       </tr>
       <tr>

@@ -41,6 +41,7 @@ except Exception:
 import tornado.web
 
 import cms.ai as cms_ai
+from cms.ai_grading import AI_GRADING_RULES_FILENAME
 from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Testcase
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
@@ -430,6 +431,7 @@ class TaskHandler(BaseHandler):
         self.r_params = self.render_params()
         self.r_params["task"] = task
         self.r_params["primary_statements"] = task.primary_statements
+        self.r_params["ai_grading_rules_filename"] = AI_GRADING_RULES_FILENAME
         self.r_params["submissions"] = \
             self.sql_session.query(Submission)\
                 .join(Task).filter(Task.id == task_id)\
@@ -592,6 +594,7 @@ class AddStatementHandler(BaseHandler):
         self.sql_session.add(statement)
 
         if self.try_commit():
+            self.service.scoring_service.invalidate_submission(task_id=task_id)
             self.redirect(self.url("task", task_id))
         else:
             self.redirect(fallback_page)
@@ -609,7 +612,8 @@ class StatementHandler(BaseHandler):
             raise tornado.web.HTTPError(404)
 
         self.sql_session.delete(statement)
-        self.try_commit()
+        if self.try_commit():
+            self.service.scoring_service.invalidate_submission(task_id=task.id)
 
         self.write("%s" % task.id)
 
@@ -624,6 +628,7 @@ class AddAttachmentHandler(BaseHandler):
 
         self.r_params = self.render_params()
         self.r_params["task"] = task
+        self.r_params["ai_grading_rules_filename"] = AI_GRADING_RULES_FILENAME
         self.render("add_attachment.html", **self.r_params)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
@@ -655,6 +660,8 @@ class AddAttachmentHandler(BaseHandler):
         self.sql_session.add(attachment)
 
         if self.try_commit():
+            if attachment.filename == AI_GRADING_RULES_FILENAME:
+                self.service.scoring_service.invalidate_submission(task_id=task_id)
             self.redirect(self.url("task", task_id))
         else:
             self.redirect(fallback_page)
@@ -671,8 +678,10 @@ class AttachmentHandler(BaseHandler):
         if attachment.task is not task:
             raise tornado.web.HTTPError(404)
 
+        should_invalidate_scores = attachment.filename == AI_GRADING_RULES_FILENAME
         self.sql_session.delete(attachment)
-        self.try_commit()
+        if self.try_commit() and should_invalidate_scores:
+            self.service.scoring_service.invalidate_submission(task_id=task.id)
 
         self.write("%s" % task.id)
 

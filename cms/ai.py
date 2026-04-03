@@ -318,6 +318,141 @@ def _stub_response(mode: str) -> Dict[str, Any]:
             },
         }
 
+<<<<<<< HEAD
+=======
+    # If an endpoint is provided, use it.
+    if ai_conf.endpoint:
+        headers = {"Content-Type": "application/json"}
+        if ai_conf.api_key:
+            headers["Authorization"] = f"Bearer {ai_conf.api_key}"
+
+        payload = {"prompt": prompt}
+        if ai_conf.model:
+            payload["model"] = ai_conf.model
+
+        try:
+            resp = requests.post(
+                ai_conf.endpoint,
+                json=payload,
+                headers=headers,
+                timeout=ai_conf.timeout,
+            )
+            resp.raise_for_status()
+        except Exception as exc:
+            logger.exception("Failed to contact configured AI endpoint")
+            raise AIError("AI endpoint request failed") from exc
+
+        try:
+            return resp.json()
+        except json.JSONDecodeError as exc:
+            logger.exception("AI endpoint returned non-JSON response")
+            raise AIError("Invalid response from AI endpoint") from exc
+
+    # Otherwise, try OpenAI API if an API key is available.
+    if openai_key:
+        openai_model = ai_conf.model or "gpt-3.5-turbo"
+        payload = {
+            "model": openai_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You generate programming contest tasks. Respond with JSON containing keys: tests (list of {input, output}), solution (string), and optional meta.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": 1500,
+        }
+        headers = {
+            "Authorization": f"Bearer {openai_key}",
+            "Content-Type": "application/json",
+        }
+        try:
+            resp = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=ai_conf.timeout,
+            )
+            _raise_for_status(resp, "OpenAI")
+        except Exception as exc:
+            if isinstance(exc, AIError):
+                raise
+            logger.exception("Failed to contact OpenAI")
+            raise AIError("OpenAI request failed") from exc
+
+        try:
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"]
+            result = _extract_json_object(content)
+
+            if isinstance(result, dict):
+                meta = result.setdefault("meta", {})
+                meta.setdefault("model", openai_model)
+                meta.setdefault("provider", "openai")
+
+            return result
+        except Exception as exc:
+            logger.exception("Failed to parse OpenAI response")
+            raise AIError("Invalid OpenAI response") from exc
+
+    # Otherwise try HuggingFace Inference Providers (router) if an API key is available.
+    # Uses the OpenAI-compatible /v1/chat/completions endpoint:
+    #   https://huggingface.co/docs/inference-providers#openai-compatible-chat-completions
+    if hf_key:
+        model = ai_conf.model or "openai/gpt-oss-20b:fastest"
+        headers = {
+            "Authorization": f"Bearer {hf_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a programming contest generator. Respond with valid JSON containing keys: "
+                        "tests (list of {input, output}), solution (string), and optional meta."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+            # Note: max_tokens is an OpenAI parameter. Some providers may ignore it.
+            "max_tokens": 1500,
+        }
+        try:
+            resp = requests.post(
+                "https://router.huggingface.co/v1/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=ai_conf.timeout,
+            )
+            _raise_for_status(resp, "HuggingFace")
+        except Exception as exc:
+            if isinstance(exc, AIError):
+                raise
+            logger.exception("Failed to contact HuggingFace Inference Providers endpoint")
+            raise AIError("HuggingFace request failed") from exc
+
+        try:
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"]
+            result = _extract_json_object(content)
+
+            # Ensure we always expose what model & provider were used.
+            if isinstance(result, dict):
+                meta = result.setdefault("meta", {})
+                meta.setdefault("model", model)
+                meta.setdefault("provider", "huggingface_inference_providers")
+
+            return result
+        except Exception as exc:
+            logger.exception("Failed to parse HuggingFace response")
+            raise AIError("Invalid HuggingFace response") from exc
+
+    logger.info("AI is enabled but no endpoint or API key configured; returning stub.")
+>>>>>>> main
     return {
         "tests": [
             {

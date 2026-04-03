@@ -27,6 +27,7 @@ from collections import namedtuple
 
 from sqlalchemy.orm import joinedload
 
+from cms.ai_grading import unwrap_score_details
 from cms.db import Submission, Dataset, Participation, Task
 from cmscommon.constants import \
     SCORE_MODE_MAX, SCORE_MODE_MAX_SUBTASK, SCORE_MODE_MAX_TOKENED_LAST
@@ -243,6 +244,8 @@ def _task_score_max_subtask(
     for score, details, _ in score_details_tokened:
         if score is None:
             continue
+
+        details = unwrap_score_details(details)
 
         if details == [] and score == 0.0:
             # Submission did not compile, ignore it.

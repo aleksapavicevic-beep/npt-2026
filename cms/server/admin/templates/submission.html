@@ -129,9 +129,9 @@
         <td>Score as seen by user</td>
         <td>
           {% if s.token is not none %}
-            {{ st.format_score(sr.score, st.max_score, sr.score_details, s.task.score_precision) }}
+            {{ st.format_score(sr.score, st.max_score, sr.score_type_score_details, s.task.score_precision) }}
           {% else %}
-            {{ st.format_score(sr.public_score, st.max_public_score, sr.public_score_details, s.task.score_precision) }}
+            {{ st.format_score(sr.public_score, st.max_public_score, sr.public_score_type_score_details, s.task.score_precision) }}
           {% endif %}
         </td>
       </tr>
@@ -236,14 +236,44 @@
   <div class="score_details" id="evaluation_{{ s.id }}">
     {% if st is defined %}
       {% if s.tokened() %}
-        {{ st.get_html_details(sr.score_details, s.task.feedback_level)|safe }}
+        {{ st.get_html_details(sr.score_type_score_details, s.task.feedback_level)|safe }}
       {% else %}
-        {{ st.get_html_details(sr.public_score_details, s.task.feedback_level)|safe }}
+        {{ st.get_html_details(sr.public_score_type_score_details, s.task.feedback_level)|safe }}
       {% endif %}
     {% else %}
       [Cannot get score type - see logs]
     {% endif %}
   </div>
+
+  {% set ai_grading = sr.score_ai_grading_details if s.tokened() else sr.public_ai_grading_details %}
+  {% if ai_grading is not none %}
+  <h3>AI requirement check</h3>
+  <table class="bordered">
+    <tbody>
+      <tr>
+        <th>Score adjustment</th>
+        <td>{{ ai_grading["adjusted_score"] }} / {{ ai_grading["base_score"] }}</td>
+      </tr>
+      <tr>
+        <th>Applied multiplier</th>
+        <td>{{ ai_grading["overall_multiplier"] }}</td>
+      </tr>
+      {% for rule in ai_grading["rules"] %}
+      <tr>
+        <th>{{ rule["name"] }}</th>
+        <td>
+          {{ "Satisfied" if rule["compliant"] else "Not satisfied" }}
+          ({{ rule["confidence"] }})<br/>
+          {{ rule["explanation"] }}
+          {% if rule["evidence"] %}
+          <br/>{{ rule["evidence"]|join("; ") }}
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </div>
 
   {% endif %}

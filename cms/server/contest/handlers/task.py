@@ -39,6 +39,7 @@ except:
 
 import tornado.web
 
+from cms.ai_grading import is_internal_task_attachment
 from cms.server import multi_contest
 from cmscommon.mimetypes import get_type_for_file_name
 from .contest import ContestHandler, FileHandler
@@ -60,7 +61,12 @@ class TaskDescriptionHandler(ContestHandler):
         if task is None:
             raise tornado.web.HTTPError(404)
 
-        self.render("task_description.html", task=task, **self.r_params)
+        self.render(
+            "task_description.html",
+            task=task,
+            visible_attachments=task.public_attachments,
+            **self.r_params,
+        )
 
 
 class TaskStatementViewHandler(FileHandler):
@@ -101,10 +107,10 @@ class TaskAttachmentViewHandler(FileHandler):
         if task is None:
             raise tornado.web.HTTPError(404)
 
-        if filename not in task.attachments:
+        if is_internal_task_attachment(filename) or filename not in task.public_attachments:
             raise tornado.web.HTTPError(404)
 
-        attachment = task.attachments[filename].digest
+        attachment = task.public_attachments[filename].digest
         self.sql_session.close()
 
         mimetype = get_type_for_file_name(filename)
