@@ -159,6 +159,21 @@ class TelegramBotConfig:
     chat_id: str
 
 
+@dataclass()
+class AIConfig:
+    enabled: bool = False
+    # Optional provider selector when using api_key/model without a fully
+    # custom endpoint. Supported values are "openai" and "huggingface".
+    provider: str | None = None
+    # A generic HTTP endpoint that accepts JSON with a `prompt` field and
+    # returns a JSON object with keys like `tests`, `solution`, and `meta`.
+    endpoint: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+    # How long to wait for the AI service to respond (in seconds).
+    timeout: float = 60.0
+
+
 field_helper = lambda T: dataclasses.field(default_factory=T)
 
 @dataclass(kw_only=True)
@@ -178,6 +193,8 @@ class Config:
     proxy_service: ProxyServiceConfig = field_helper(ProxyServiceConfig)
     prometheus: PrometheusConfig = field_helper(PrometheusConfig)
     telegram_bot: TelegramBotConfig | None = None
+    # Configuration for an optional AI service used for generating testcases/solutions
+    ai: AIConfig = field_helper(AIConfig)
     # This is the one that will be provided in the config file.
     services_: dict[str, list[tuple[str, int]]]
     # And this is the one we want to use inside CMS.

@@ -8,6 +8,8 @@ services:
     build: ..
     depends_on:
       - "testdb"
+    env_file:
+      - ../.env
     environment:
       CMS_CONFIG: /home/cmsuser/cms/etc/cms-testdb.toml
       # Could be removed in the future, see:
