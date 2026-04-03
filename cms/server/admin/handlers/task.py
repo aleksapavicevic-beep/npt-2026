@@ -23,17 +23,18 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Task-related handlers for AWS.
-
-"""
+"""Task-related handlers for AWS."""
 
 import logging
 import traceback
+import os
+import tempfile
+import subprocess
 
 import collections
 try:
     collections.MutableMapping
-except:
+except Exception:
     # Monkey-patch: Tornado 4.5.3 does not work on Python 3.11 by default
     collections.MutableMapping = collections.abc.MutableMapping
 
@@ -45,8 +46,73 @@ from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Te
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
 
-
 logger = logging.getLogger(__name__)
+
+
+def run_c_code_on_input(source_code, input_text):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        source_path = os.path.join(tmpdir, "main.c")
+        binary_path = os.path.join(tmpdir, "main")
+
+        with open(source_path, "w", encoding="utf-8") as f:
+            f.write(source_code)
+
+        try:
+            compile_result = subprocess.run(
+                ["gcc", source_path, "-O2", "-std=c11", "-o", binary_path],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=10,
+            )
+        except Exception as error:
+            return {
+                "ok": False,
+                "stage": "compile",
+                "output": str(error),
+            }
+
+        if compile_result.returncode != 0:
+            return {
+                "ok": False,
+                "stage": "compile",
+                "output": compile_result.stderr,
+            }
+
+        try:
+            run_result = subprocess.run(
+                [binary_path],
+                input=input_text,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=2,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "ok": False,
+                "stage": "run",
+                "output": "Execution timed out.",
+            }
+        except Exception as error:
+            return {
+                "ok": False,
+                "stage": "run",
+                "output": str(error),
+            }
+
+        if run_result.returncode != 0:
+            return {
+                "ok": False,
+                "stage": "run",
+                "output": run_result.stderr,
+            }
+
+        return {
+            "ok": True,
+            "stage": "done",
+            "output": run_result.stdout,
+        }
 
 
 class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
@@ -113,24 +179,121 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params = self.render_params()
         self.r_params["prompt"] = ""
         self.r_params["ai_result"] = None
+        self.r_params["comparison_rows"] = []
+        self.r_params["compile_error"] = None
         self.render("generate_task.html", **self.r_params)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self):
         prompt = self.get_argument("prompt", "").strip()
+
         if not prompt:
             self.service.add_notification(
                 make_datetime(),
                 "Invalid input",
-                "Please provide a problem description to generate a task."
+                "Please provide a problem description or source code."
             )
             self.redirect(self.url("tasks", "generate"))
             return
 
         action = self.get_argument("action", "")
+
+        if action == "play":
+            try:
+                result = cms_ai.generate_from_prompt(prompt, mode="tests_only")
+            except cms_ai.AIError as error:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI generation failed",
+                    str(error)
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            self.r_params = self.render_params()
+            self.r_params["prompt"] = prompt
+            self.r_params["comparison_rows"] = []
+            self.r_params["compile_error"] = None
+            self.r_params["ai_result"] = {
+                "tests": result.get("tests", []),
+                "solution": "",
+                "meta": result.get("meta", {}),
+                "raw": result,
+                "show_outputs": False,
+                "can_create_task": False,
+            }
+            self.render("generate_task.html", **self.r_params)
+            return
+
+        if action == "run_user_code":
+            code = prompt
+            existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
+
+            if not existing_inputs:
+                self.service.add_notification(
+                    make_datetime(),
+                    "No test cases",
+                    "Generate test cases first using Play."
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            try:
+                result = cms_ai.generate_outputs_and_solution_from_inputs(
+                    "Use the provided code and inputs only for output comparison.",
+                    existing_inputs,
+                )
+            except cms_ai.AIError as error:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI generation failed",
+                    str(error)
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            tests = result.get("tests", [])
+            comparison_rows = []
+            compile_error = None
+
+            for test in tests:
+                input_text = test.get("input", "")
+                ai_output = test.get("output", "")
+
+                run_result = run_c_code_on_input(code, input_text)
+
+                if not run_result["ok"]:
+                    compile_error = run_result["output"]
+                    break
+
+                user_output = run_result["output"]
+
+                comparison_rows.append({
+                    "input": input_text,
+                    "user_output": user_output,
+                    "ai_output": ai_output,
+                    "matches": user_output.strip() == ai_output.strip(),
+                })
+
+            self.r_params = self.render_params()
+            self.r_params["prompt"] = prompt
+            self.r_params["comparison_rows"] = comparison_rows
+            self.r_params["compile_error"] = compile_error
+            self.r_params["ai_result"] = {
+                "tests": tests,
+                "solution": "",
+                "meta": result.get("meta", {}),
+                "raw": result,
+                "show_outputs": True,
+                "can_create_task": False,
+            }
+            self.render("generate_task.html", **self.r_params)
+            return
+
         if action == "create_task":
             task_name = self.get_argument("task_name", "").strip()
             title = self.get_argument("title", "").strip() or task_name
+
             if not task_name:
                 self.service.add_notification(
                     make_datetime(),
@@ -145,13 +308,13 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.service.add_notification(
                     make_datetime(),
                     "Task already exists",
-                    f"A task named '{task_name}' already exists."
+                    "A task named '%s' already exists." % task_name
                 )
                 self.redirect(self.url("tasks", "generate"))
                 return
 
             try:
-                result = cms_ai.generate_from_prompt(prompt)
+                result = cms_ai.generate_from_prompt(prompt, mode="full")
             except cms_ai.AIError as error:
                 self.service.add_notification(
                     make_datetime(),
@@ -163,7 +326,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
             # Create the CMS task + default dataset.
             task = Task(name=task_name, title=title)
-            task.submission_format = [f"{task_name}.%l"]
+            task.submission_format = ["%s.%%l" % task_name]
             self.sql_session.add(task)
 
             dataset = Dataset(
@@ -183,14 +346,16 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             for idx, test in enumerate(tests, start=1):
                 input_text = test.get("input", "")
                 output_text = test.get("output", "")
+
                 input_digest = self.service.file_cacher.put_file_content(
                     input_text.encode("utf-8"),
-                    desc=f"{task_name} input {idx}"
+                    desc="%s input %d" % (task_name, idx)
                 )
                 output_digest = self.service.file_cacher.put_file_content(
                     output_text.encode("utf-8"),
-                    desc=f"{task_name} output {idx}"
+                    desc="%s output %d" % (task_name, idx)
                 )
+
                 testcase = Testcase(
                     dataset=dataset,
                     codename=str(idx),
@@ -205,12 +370,12 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             if solution:
                 solution_digest = self.service.file_cacher.put_file_content(
                     solution.encode("utf-8"),
-                    desc=f"{task_name} solution"
+                    desc="%s solution" % task_name
                 )
                 attachment = Attachment(
-                    task=task,
                     filename="solution.py",
                     digest=solution_digest,
+                    task=task,
                 )
                 self.sql_session.add(attachment)
 
@@ -223,9 +388,14 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.redirect(self.url("tasks", "generate"))
             return
 
-        # Default action: just generate and preview results.
+        # Default action: generate preview results.
+        existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
+
         try:
-            result = cms_ai.generate_from_prompt(prompt)
+            if existing_inputs:
+                result = cms_ai.generate_outputs_and_solution_from_inputs(prompt, existing_inputs)
+            else:
+                result = cms_ai.generate_from_prompt(prompt, mode="full")
         except cms_ai.AIError as error:
             self.service.add_notification(
                 make_datetime(),
@@ -237,20 +407,22 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
         self.r_params = self.render_params()
         self.r_params["prompt"] = prompt
-        # Ensure minimal schema for the template.
+        self.r_params["comparison_rows"] = []
+        self.r_params["compile_error"] = None
         self.r_params["ai_result"] = {
             "tests": result.get("tests", []),
             "solution": result.get("solution", ""),
             "meta": result.get("meta", {}),
             "raw": result,
+            "show_outputs": True,
+            "can_create_task": True,
         }
         self.render("generate_task.html", **self.r_params)
 
 
 class TaskHandler(BaseHandler):
-    """Task handler, with a POST method to edit the task.
+    """Task handler, with a POST method to edit the task."""
 
-    """
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
@@ -296,7 +468,6 @@ class TaskHandler(BaseHandler):
             # Process allowed languages
             selected_languages = self.get_arguments("allowed_languages")
             if not selected_languages:
-                # No languages selected means allow all contest languages (NULL)
                 attrs["allowed_languages"] = None
             else:
                 attrs["allowed_languages"] = selected_languages
@@ -315,7 +486,6 @@ class TaskHandler(BaseHandler):
             self.get_timedelta_sec(attrs, "min_user_test_interval")
 
             self.get_int(attrs, "score_precision")
-
             self.get_string(attrs, "score_mode")
 
             # Update the task.
@@ -338,7 +508,6 @@ class TaskHandler(BaseHandler):
                 self.get_score_type(attrs, "score_type_%d" % dataset.id,
                                     "score_type_parameters_%d" % dataset.id)
 
-                # Update the dataset.
                 dataset.set_attrs(attrs)
 
             except Exception as error:
@@ -351,7 +520,6 @@ class TaskHandler(BaseHandler):
                 testcase.public = bool(self.get_argument(
                     "testcase_%s_public" % testcase.id, False))
 
-            # Test that the score type parameters are valid.
             try:
                 dataset.score_type_object
             except (AssertionError, ValueError) as error:
@@ -362,16 +530,14 @@ class TaskHandler(BaseHandler):
                 return
 
         if self.try_commit():
-            # Update the task and score on RWS.
             self.service.proxy_service.dataset_updated(
                 task_id=task.id)
         self.redirect(self.url("task", task_id))
 
 
 class AddStatementHandler(BaseHandler):
-    """Add a statement to a task.
+    """Add a statement to a task."""
 
-    """
     @require_permission(BaseHandler.PERMISSION_ALL)
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
@@ -387,7 +553,7 @@ class AddStatementHandler(BaseHandler):
 
         task = self.safe_get_item(Task, task_id)
 
-        language: str = self.get_argument("language", "")
+        language = self.get_argument("language", "")
         if len(language) == 0:
             self.service.add_notification(
                 make_datetime(),
@@ -395,6 +561,7 @@ class AddStatementHandler(BaseHandler):
                 "The language code can be any string.")
             self.redirect(fallback_page)
             return
+
         statement = self.request.files["statement"][0]
         if not statement["filename"].endswith(".pdf"):
             self.service.add_notification(
@@ -403,6 +570,7 @@ class AddStatementHandler(BaseHandler):
                 "The task statement must be a .pdf file.")
             self.redirect(fallback_page)
             return
+
         task_name = task.name
         self.sql_session.close()
 
@@ -417,9 +585,6 @@ class AddStatementHandler(BaseHandler):
                 repr(error))
             self.redirect(fallback_page)
             return
-
-        # TODO verify that there's no other Statement with that language
-        # otherwise we'd trigger an IntegrityError for constraint violation
 
         self.sql_session = Session()
         task = self.safe_get_item(Task, task_id)
@@ -436,17 +601,13 @@ class AddStatementHandler(BaseHandler):
 
 
 class StatementHandler(BaseHandler):
-    """Delete a statement.
-
-    """
-    # No page for single statements.
+    """Delete a statement."""
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def delete(self, task_id, statement_id):
         statement = self.safe_get_item(Statement, statement_id)
         task = self.safe_get_item(Task, task_id)
 
-        # Protect against URLs providing incompatible parameters.
         if task is not statement.task:
             raise tornado.web.HTTPError(404)
 
@@ -454,14 +615,12 @@ class StatementHandler(BaseHandler):
         if self.try_commit():
             self.service.scoring_service.invalidate_submission(task_id=task.id)
 
-        # Page to redirect to.
         self.write("%s" % task.id)
 
 
 class AddAttachmentHandler(BaseHandler):
-    """Add an attachment to a task.
+    """Add an attachment to a task."""
 
-    """
     @require_permission(BaseHandler.PERMISSION_ALL)
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
@@ -494,9 +653,6 @@ class AddAttachmentHandler(BaseHandler):
             self.redirect(fallback_page)
             return
 
-        # TODO verify that there's no other Attachment with that filename
-        # otherwise we'd trigger an IntegrityError for constraint violation
-
         self.sql_session = Session()
         task = self.safe_get_item(Task, task_id)
 
@@ -512,17 +668,13 @@ class AddAttachmentHandler(BaseHandler):
 
 
 class AttachmentHandler(BaseHandler):
-    """Delete an attachment.
-
-    """
-    # No page for single attachments.
+    """Delete an attachment."""
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def delete(self, task_id, attachment_id):
         attachment = self.safe_get_item(Attachment, attachment_id)
         task = self.safe_get_item(Task, task_id)
 
-        # Protect against URLs providing incompatible parameters.
         if attachment.task is not task:
             raise tornado.web.HTTPError(404)
 
@@ -531,20 +683,12 @@ class AttachmentHandler(BaseHandler):
         if self.try_commit() and should_invalidate_scores:
             self.service.scoring_service.invalidate_submission(task_id=task.id)
 
-        # Page to redirect to.
         self.write("%s" % task.id)
 
 
 class AddDatasetHandler(BaseHandler):
-    """Add a new, clean dataset to a task.
+    """Add a new, clean dataset to a task."""
 
-    It's equivalent to the old behavior when the dataset_id_to_copy
-    given was equal to the string "-".
-
-    If referred by GET, this handler will return a HTML form.
-    If referred by POST, this handler will create the dataset.
-
-    """
     @require_permission(BaseHandler.PERMISSION_ALL)
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
@@ -572,7 +716,6 @@ class AddDatasetHandler(BaseHandler):
 
             self.get_string(attrs, "description")
 
-            # Ensure description is unique.
             if any(attrs["description"] == d.description
                    for d in task.datasets):
                 self.service.add_notification(
@@ -587,36 +730,29 @@ class AddDatasetHandler(BaseHandler):
             self.get_task_type(attrs, "task_type", "TaskTypeOptions_")
             self.get_score_type(attrs, "score_type", "score_type_parameters")
 
-            # Create the dataset.
             attrs["autojudge"] = False
             attrs["task"] = task
             dataset = Dataset(**attrs)
             self.sql_session.add(dataset)
 
         except Exception as error:
-            logger.warning("Invalid field: %s" % (traceback.format_exc()))
+            logger.warning("Invalid field: %s" % traceback.format_exc())
             self.service.add_notification(
                 make_datetime(), "Invalid field(s)", repr(error))
             self.redirect(fallback_page)
             return
 
-        # If the task does not yet have an active dataset, make this
-        # one active.
         if task.active_dataset is None:
             task.active_dataset = dataset
 
         if self.try_commit():
-            # self.service.scoring_service.reinitialize()
             self.redirect(self.url("task", task_id))
         else:
             self.redirect(fallback_page)
 
 
 class TaskListHandler(SimpleHandler("tasks.html")):
-    """Get returns the list of all tasks, post perform operations on
-    a specific task (removing them from CMS).
-
-    """
+    """Get returns the list of all tasks, post perform operations on a specific task."""
 
     REMOVE = "Remove"
 
@@ -627,7 +763,6 @@ class TaskListHandler(SimpleHandler("tasks.html")):
 
         if operation == self.REMOVE:
             asking_page = self.url("tasks", task_id, "remove")
-            # Open asking for remove page
             self.redirect(asking_page)
         else:
             self.service.add_notification(
@@ -636,10 +771,7 @@ class TaskListHandler(SimpleHandler("tasks.html")):
 
 
 class RemoveTaskHandler(BaseHandler):
-    """Get returns a page asking for confirmation, delete actually removes
-    the task from CMS.
-
-    """
+    """Get returns a page asking for confirmation, delete actually removes the task from CMS."""
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def get(self, task_id):
@@ -659,9 +791,9 @@ class RemoveTaskHandler(BaseHandler):
 
         self.sql_session.delete(task)
         self.sql_session.flush()
-        # Keeping the tasks' nums to the range 0... n - 1.
+
         if contest_id is not None:
-            following_tasks: list[Task] = (
+            following_tasks = (
                 self.sql_session.query(Task)
                 .filter(Task.contest_id == contest_id)
                 .filter(Task.num > num)
@@ -671,8 +803,8 @@ class RemoveTaskHandler(BaseHandler):
             for task in following_tasks:
                 task.num -= 1
                 self.sql_session.flush()
+
         if self.try_commit():
             self.service.proxy_service.reinitialize()
 
-        # Maybe they'll want to do this again (for another task)
         self.write("../../tasks")
