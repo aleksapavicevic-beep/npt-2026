@@ -1,0 +1,109 @@
+OBJAŠNJENJE FAJLA ZA POKRETANJE CMS-A NA WINDOWSU i FAJLOVA ZA DODAVANJE ADMINA I TESTIRANJE(iz dokumentacije)!
+
+Ovaj fajl služi da se iz Windows PowerShell-a pokrene CMS preko Docker-a,
+bez ulaska u Bash na host mašini (npr. WSL-a).
+
+--------------------------------------------------------------------------
+
+Kako skripta zapravo radi?
+
+1. Uključuje strogi PowerShell režim: `Set-StrictMode -Version Latest`
+   Ovo pomaže da skripta brže prijavi greške ako neka promenljiva ne postoji
+   ili je logika pogrešna.
+
+2. Postavlja: `$ErrorActionPreference = "Stop"`
+   To znači da se skripta zaustavlja čim naiđe na ozbiljnu grešku.
+
+3. Određuje gde se nalazi skripta i gde je koren repozitorijuma:
+   - `$scriptDir` je folder u kome je `run.ps1`
+   - `$repoRoot` je root projekta
+   - `$composeFile` pokazuje na `docker/windows/docker-compose.dev.yml`
+
+4. Proverava da li taj Windows compose fajl stvarno postoji.
+   Ako ne postoji, baca grešku i prekida izvršavanje.
+
+5. Proverava da li `docker compose` radi na mašini.
+   Ako Docker Desktop nije instaliran ili nije dostupan iz PowerShell-a,
+   skripta prijavljuje jasnu poruku.
+
+6. Pokušava da pročita ime trenutne git grane:
+   `git -C $repoRoot branch --show-current`
+   Ako to ne uspe, koristi podrazumevano ime `dev`.
+
+7. Čisti ime grane da bi moglo bezbedno da se koristi kao Docker Compose
+   project name. Na primer, specijalni znakovi se menjaju sa `-`.
+
+8. Formira ime Docker projekta: `cms-<ime-grane>`
+   Ovo pomaže da se kontejneri grupišu po grani.
+
+9. `run.ps1` pokreće posebnu skriptu unutar kontejnera: `docker/windows/start-dev.sh`
+
+10. `start-dev.sh` radi sledeće unutar Linux kontejnera:
+   - čeka da baza `devdb` postane dostupna;
+   - proverava da li postoji baza `cmsdb`;
+   - ako baza ne postoji, pravi je komandom `createdb`;
+   - proverava da li je CMS schema već inicijalizovana, tako što gleda da li
+     postoji tabela `contests`;
+   - ako schema ne postoji, pokreće `cmsInitDB`;
+   - startuje `cmsLogService 0` u pozadini;
+   - pokreće `cmsResourceService -a ALL 0` u prvom planu.
+
+11. Na kraju `run.ps1`:
+   - ulazi u root projekta sa `Push-Location`;
+   - pokreće Postgres kontejner:
+     `docker compose ... up -d devdb`
+   - ispisuje URL adrese:
+     `http://localhost:8888`
+     `http://localhost:8889`
+   - pokreće `devcms` kontejner preko:
+     `docker compose ... run --build --rm --service-ports devcms bash /home/cmsuser/src/docker/windows/start-dev.sh`
+
+Napomena:
+Opcija `--rm` znači da se `devcms` kontejner obriše kada se ugasi.
+Baza ostaje sačuvana zato što `devdb` koristi poseban volume ili folder za
+podatke.
+
+Ideja skripte je jednostavna:
+- da Windows korisnik ne mora da koristi Bash na host mašini;
+- da Docker podigne bazu;
+- da se CMS baza inicijalizuje samo ako već nije spremna;
+- da se zatim automatski pokrenu glavni CMS servisi.
+
+PS. `start-dev.sh` je pomoćna skripta koju `run.ps1` poziva unutar kontejnera. `run.ps1` i dalje ostaje glavni entry point za Windows korisnike.
+
+--------------------------------------------------------------------------
+
+
+11. Dodata je i posebna Windows skripta: docker/windows/setup-demo.ps1
+
+   Njena svrha je da podigne bazu i da pripremi demo podatke
+   potrebne za prvo testiranje aplikacije.
+
+   - podiže ili koristi postojeći `devdb`;
+   - pokreće pomoćnu skriptu `docker/windows/setup-demo.sh`;
+   - na kraju ispisuje URL adrese i podatke za prijavu.
+
+12. Fajl setup-demo.sh unutar kontejnera radi sledeće:
+   - čeka da baza bude dostupna;
+   - kreira `cmsdb` ako ne postoji;
+   - pokreće `cmsInitDB` ako treba;
+   - kreira podrazumevanog admin korisnika:
+     `admin / admin123`
+   - ako admin već postoji, prekida rad i ne menja postojeće stanje;
+   - klonira `con_test` u `.dev/con_test` ako taj folder već ne postoji;
+   - pokreće `cmsImportUser --all`;
+   - pokreće `cmsImportContest -i .`
+
+DODACI SUMARIZOVANO:
+   - `run.ps1` za samo pokretanje CMS-a;
+   - `setup-demo.ps1` za pripremu demo admin naloga i test contest podataka.
+
+Posle uspešnog `setup-demo.ps1` pokretanja:
+   - admin login je `admin / admin123`
+   - admin interfejs je na `http://localhost:8889`
+   - contest interfejs je na `http://localhost:8888`
+
+UPUSTVO: Ako prvi put pokreces CMS prvo pokreni 
+         \docker\windows\setup-demo.ps1 pa zatim 
+         pa zatim
+         .\docker\windows\run.ps1.
