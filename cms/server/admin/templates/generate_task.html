@@ -6,44 +6,11 @@
   <h1>Generate task from description</h1>
 </div>
 
-<details class="info_box" style="margin-bottom: 16px;">
-  <summary style="cursor: pointer; font-weight: bold;">How to use</summary>
-  <div style="margin-top: 10px;">
-    <p>
-      First, enter a problem description in the input field
-      (for example: <em>"check if a number is odd"</em>).
-      Then click <strong>Play</strong> to generate test inputs for that problem.
-    </p>
-
-    <p>
-      Optionally, you can click <strong>Generate examples and solution</strong>
-      to see the expected outputs and a sample solution.
-    </p>
-
-    <p>
-      After that, remove the problem description from the input field and paste
-      your code instead.
-    </p>
-
-    <p>
-      Finally, click <strong>Run user code</strong>. The system will run your
-      program on the generated inputs and compare your output with the AI output
-      in a table.
-    </p>
-
-    <p>
-      <strong>Important:</strong> You must click <strong>Play</strong> first to
-      generate test cases. If you skip this step,
-      <strong>Run user code</strong> will not work properly.
-    </p>
-  </div>
-</details>
-
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
 
   <div class="form_group">
-    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem or paste user code here...">{{ prompt|default('') }}</textarea>
+    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem, example: Check if a number is even">{{ prompt|default('') }}</textarea>
   </div>
 
   {% if ai_result and ai_result.tests %}
@@ -55,7 +22,6 @@
   <div class="form_group">
     <button type="submit" name="action" value="play">Play</button>
     <button type="submit" name="action" value="generate_all">Generate examples and solution</button>
-    <button type="submit" name="action" value="run_user_code">Run user code</button>
   </div>
 </form>
 
@@ -104,41 +70,6 @@
   {% if ai_result.solution %}
     <h3>Sample solution</h3>
     <pre>{{ ai_result.solution }}</pre>
-  {% endif %}
-
-  {% if compile_error %}
-    <h3>Compilation / runtime error</h3>
-    <pre>{{ compile_error }}</pre>
-  {% endif %}
-
-  {% if comparison_rows %}
-    <h3>User output vs AI output</h3>
-    <table class="bordered">
-      <thead>
-        <tr>
-          <th>Input</th>
-          <th>User output</th>
-          <th>AI output</th>
-          <th>Match</th>
-        </tr>
-      </thead>
-      <tbody>
-      {% for row in comparison_rows %}
-        <tr>
-          <td><pre>{{ row.input }}</pre></td>
-          <td><pre>{{ row.user_output }}</pre></td>
-          <td><pre>{{ row.ai_output }}</pre></td>
-          <td>
-            {% if row.matches %}
-              Yes
-            {% else %}
-              No
-            {% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
   {% endif %}
 
   {% if ai_result.can_create_task %}
