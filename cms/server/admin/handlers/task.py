@@ -140,6 +140,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.r_params["title"] = title
             self.r_params["ai_result"] = {
                 "tests": [],
+                "input_generator": "",
                 "solution": result.get("solution", ""),
                 "meta": result.get("meta", {}),
                 "raw": result,
@@ -171,7 +172,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 return
 
             try:
-                result = cms_ai.generate_from_prompt(prompt, mode="full")
+                result = cms_ai.generate_from_prompt(prompt, mode="generator_and_solution")
             except cms_ai.AIError as error:
                 self.service.add_notification(
                     make_datetime(),
@@ -197,29 +198,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.sql_session.add(dataset)
             task.active_dataset = dataset
 
-            tests = result.get("tests", [])
-            for idx, test in enumerate(tests, start=1):
-                input_text = test.get("input", "")
-                output_text = test.get("output", "")
-
-                input_digest = self.service.file_cacher.put_file_content(
-                    input_text.encode("utf-8"),
-                    desc="%s input %d" % (task_name, idx)
-                )
-                output_digest = self.service.file_cacher.put_file_content(
-                    output_text.encode("utf-8"),
-                    desc="%s output %d" % (task_name, idx)
-                )
-
-                testcase = Testcase(
-                    dataset=dataset,
-                    codename=str(idx),
-                    public=True,
-                    input=input_digest,
-                    output=output_digest,
-                )
-                self.sql_session.add(testcase)
-
             solution = result.get("solution", "")
             if solution:
                 solution_digest = self.service.file_cacher.put_file_content(
@@ -241,13 +219,8 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.redirect(self.url("tasks", "generate"))
             return
 
-        existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
-
         try:
-            if existing_inputs:
-                result = cms_ai.generate_outputs_and_solution_from_inputs(prompt, existing_inputs)
-            else:
-                result = cms_ai.generate_from_prompt(prompt, mode="full")
+            result = cms_ai.generate_from_prompt(prompt, mode="generator_and_solution")
         except cms_ai.AIError as error:
             self.service.add_notification(
                 make_datetime(),
@@ -262,11 +235,12 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params["task_name"] = task_name
         self.r_params["title"] = title
         self.r_params["ai_result"] = {
-            "tests": result.get("tests", []),
+            "tests": [],
+            "input_generator": result.get("input_generator", ""),
             "solution": result.get("solution", ""),
             "meta": result.get("meta", {}),
             "raw": result,
-            "show_outputs": True,
+            "show_outputs": False,
             "can_create_task": True,
         }
         self.render("generate_task.html", **self.r_params)

@@ -11,27 +11,12 @@
 
   <div class="form_group">
     <label for="task_name">Task internal name (unique)</label>
-    <input
-      id="task_name"
-      name="task_name"
-      type="text"
-      required
-      placeholder="lowercase, no spaces (use _), e.g. odd_number"
-      style="width: 100%; max-width: 300px;"
-      value="{{ task_name|default('') }}"
-    />
+    <input id="task_name" name="task_name" type="text" required placeholder="lowercase, no spaces (use _), e.g. odd_number" style="width: 100%; max-width: 300px;" value="{{ task_name|default('') }}" />
   </div>
 
   <div class="form_group">
     <label for="title">Task title</label>
-    <input
-      id="title"
-      name="title"
-      type="text"
-      placeholder="optional - if empty, internal name will be used"
-      style="width: 300px;"
-      value="{{ title|default('') }}"
-    />
+    <input id="title" name="title" type="text" placeholder="optional - if empty, internal name will be used" style="width: 300px;" value="{{ title|default('') }}" />
   </div>
 
   <div class="form_group">
@@ -45,15 +30,9 @@
     >{{ prompt|default('') }}</textarea>
   </div>
 
-  {% if ai_result and ai_result.tests %}
-    {% for test in ai_result.tests %}
-      <input type="hidden" name="existing_input" value="{{ test.input|e }}" />
-    {% endfor %}
-  {% endif %}
-
   <div class="form_group">
     <button type="submit" name="action" value="play">Play</button>
-    <button type="submit" name="action" value="generate_all">Generate examples and solution</button>
+    <button type="submit" name="action" value="generate_all">Generate input generator and solution</button>
   </div>
 </form>
 
@@ -75,28 +54,9 @@
     </div>
   {% endif %}
 
-  {% if ai_result.tests %}
-    <h3>Test cases</h3>
-    <table class="bordered">
-      <thead>
-        <tr>
-          <th>Input</th>
-          {% if ai_result.show_outputs %}
-            <th>Output</th>
-          {% endif %}
-        </tr>
-      </thead>
-      <tbody>
-      {% for test in ai_result.tests %}
-        <tr>
-          <td><pre>{{ test.input }}</pre></td>
-          {% if ai_result.show_outputs %}
-            <td><pre>{{ test.output }}</pre></td>
-          {% endif %}
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+  {% if ai_result.input_generator %}
+    <h3>Input generator</h3>
+    <pre>{{ ai_result.input_generator }}</pre>
   {% endif %}
 
   {% if ai_result.solution %}
@@ -113,12 +73,6 @@
       <input type="hidden" name="task_name" value="{{ task_name }}" />
       <input type="hidden" name="title" value="{{ title }}" />
       <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
-
-      {% if ai_result.tests %}
-        {% for test in ai_result.tests %}
-          <input type="hidden" name="existing_input" value="{{ test.input|e }}" />
-        {% endfor %}
-      {% endif %}
 
       <div class="form_group">
         <input type="submit" value="Create task" />
