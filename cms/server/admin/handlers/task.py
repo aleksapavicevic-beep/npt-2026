@@ -32,7 +32,6 @@ import collections
 try:
     collections.MutableMapping
 except Exception:
-    # Monkey-patch: Tornado 4.5.3 does not work on Python 3.11 by default
     collections.MutableMapping = collections.abc.MutableMapping
 
 import tornado.web
@@ -57,11 +56,8 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             self.get_string(attrs, "name", empty=None)
             assert attrs.get("name") is not None, "No task name specified."
             attrs["title"] = attrs["name"]
-
-            # Set default submission format as ["taskname.%l"]
             attrs["submission_format"] = ["%s.%%l" % attrs["name"]]
 
-            # Create the task.
             task = Task(**attrs)
             self.sql_session.add(task)
 
@@ -73,8 +69,6 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
 
         try:
             attrs = dict()
-
-            # Create its first dataset.
             attrs["description"] = "Default"
             attrs["autojudge"] = True
             attrs["task_type"] = "Batch"
@@ -84,8 +78,6 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             attrs["task"] = task
             dataset = Dataset(**attrs)
             self.sql_session.add(dataset)
-
-            # Make the dataset active. Life works better that way.
             task.active_dataset = dataset
 
         except Exception as error:
@@ -95,7 +87,6 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             return
 
         if self.try_commit():
-            # Create the task on RWS.
             self.service.proxy_service.reinitialize()
             self.redirect(self.url("task", task.id))
         else:
@@ -133,7 +124,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
         if action == "play":
             try:
-                result = cms_ai.generate_from_prompt(prompt, mode="tests_only")
+                result = cms_ai.generate_from_prompt(prompt, mode="solution_only")
             except cms_ai.AIError as error:
                 self.service.add_notification(
                     make_datetime(),
@@ -148,8 +139,8 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.r_params["task_name"] = task_name
             self.r_params["title"] = title
             self.r_params["ai_result"] = {
-                "tests": result.get("tests", []),
-                "solution": "",
+                "tests": [],
+                "solution": result.get("solution", ""),
                 "meta": result.get("meta", {}),
                 "raw": result,
                 "show_outputs": False,
@@ -170,7 +161,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.redirect(self.url("tasks", "generate"))
                 return
 
-            # Task names must be unique.
             if self.sql_session.query(Task).filter(Task.name == task_name).first():
                 self.service.add_notification(
                     make_datetime(),
@@ -191,7 +181,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.redirect(self.url("tasks", "generate"))
                 return
 
-            # Create the CMS task + default dataset.
             task = Task(name=task_name, title=title)
             task.submission_format = ["%s.%%l" % task_name]
             self.sql_session.add(task)
@@ -208,7 +197,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.sql_session.add(dataset)
             task.active_dataset = dataset
 
-            # Add generated test cases.
             tests = result.get("tests", [])
             for idx, test in enumerate(tests, start=1):
                 input_text = test.get("input", "")
@@ -232,7 +220,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 )
                 self.sql_session.add(testcase)
 
-            # Attach the generated solution if present.
             solution = result.get("solution", "")
             if solution:
                 solution_digest = self.service.file_cacher.put_file_content(
@@ -247,7 +234,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.sql_session.add(attachment)
 
             if self.try_commit():
-                # Reinitialize proxy service so RWS is aware of the new task.
                 self.service.proxy_service.reinitialize()
                 self.redirect(self.url("task", task.id))
                 return
@@ -255,7 +241,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.redirect(self.url("tasks", "generate"))
             return
 
-        # Default action: generate preview results.
         existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
 
         try:
@@ -317,8 +302,6 @@ class TaskHandler(BaseHandler):
 
             assert attrs.get("name") is not None, "No task name specified."
 
-            # Parsing of primary statements checkboxes. Their name is
-            # primary_statement_XX, where XX is the language code.
             primary_statements = {}
             for statement in task.statements:
                 self.get_bool(primary_statements,
@@ -332,7 +315,6 @@ class TaskHandler(BaseHandler):
             self.get_submission_format(attrs)
             self.get_string(attrs, "feedback_level")
 
-            # Process allowed languages
             selected_languages = self.get_arguments("allowed_languages")
             if not selected_languages:
                 attrs["allowed_languages"] = None
@@ -355,7 +337,6 @@ class TaskHandler(BaseHandler):
             self.get_int(attrs, "score_precision")
             self.get_string(attrs, "score_mode")
 
-            # Update the task.
             task.set_attrs(attrs)
 
         except Exception as error:

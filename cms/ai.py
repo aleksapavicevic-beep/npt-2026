@@ -24,16 +24,6 @@ solutions based on a natural-language problem description.
 If `cms.config.ai` is configured with an HTTP endpoint and/or API key,
 requests are forwarded to a supported LLM provider through the LLMClient
 interface.
-
-Expected response format:
-{
-    "tests": [
-        {"input": "...", "output": "..."},
-        ...
-    ],
-    "solution": "...",
-    "meta": { ... }   # optional
-}
 """
 
 from __future__ import annotations
@@ -285,6 +275,21 @@ def _build_system_prompt(mode: str) -> str:
             "Do not include markdown fences, comments outside the JSON, placeholders, or any extra text."
         )
 
+    if mode == "solution_only":
+        return (
+            "Return exactly one valid JSON object and no other text. "
+            'The JSON must contain these keys: '
+            '"solution" (a string containing only the complete source file in the required language), '
+            'and optionally "meta" (an object). '
+            '"solution" must contain only code and must be a complete, compilable program. '
+            "The code must be properly formatted across multiple lines with standard indentation and line breaks, as written by a real programmer. Do not put the entire code on a single line. "
+            "If the problem statement does not explicitly require a language, use C. "
+            "Generate the simplest correct beginner-friendly solution. "
+            "Do not include tests. Do not include outputs. "
+            "Output must be strictly valid JSON only. "
+            "Do not include markdown fences, comments outside the JSON, placeholders, or any extra text."
+        )
+
     return (
         "Return exactly one valid JSON object and no other text. "
         'The JSON must contain these keys: '
@@ -313,6 +318,16 @@ def _stub_response(mode: str) -> Dict[str, Any]:
             ],
             "meta": {
                 "note": "AI integration is disabled; returning stub test inputs only.",
+                "model": None,
+                "provider": None,
+            },
+        }
+
+    if mode == "solution_only":
+        return {
+            "solution": "#include <stdio.h>\n\nint main() {\n    int a, b;\n    scanf(\"%d %d\", &a, &b);\n    printf(\"%d\\n\", a + b);\n    return 0;\n}\n",
+            "meta": {
+                "note": "AI integration is disabled; returning stub solution only response.",
                 "model": None,
                 "provider": None,
             },
@@ -420,7 +435,7 @@ def generate_outputs_and_solution_from_inputs(prompt: str, inputs: List[str]) ->
 
 
 def generate_from_prompt(prompt: str, mode: str = "full") -> Dict[str, Any]:
-    """Generate a test-suite and a sample solution from a natural-language prompt."""
+    """Generate task artifacts from a natural-language prompt."""
 
     client = LLMClient()
 
