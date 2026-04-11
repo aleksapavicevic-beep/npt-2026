@@ -109,12 +109,16 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
     def get(self):
         self.r_params = self.render_params()
         self.r_params["prompt"] = ""
+        self.r_params["task_name"] = ""
+        self.r_params["title"] = ""
         self.r_params["ai_result"] = None
         self.render("generate_task.html", **self.r_params)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self):
         prompt = self.get_argument("prompt", "").strip()
+        task_name = self.get_argument("task_name", "").strip()
+        title = self.get_argument("title", "").strip()
 
         if not prompt:
             self.service.add_notification(
@@ -141,6 +145,8 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
             self.r_params = self.render_params()
             self.r_params["prompt"] = prompt
+            self.r_params["task_name"] = task_name
+            self.r_params["title"] = title
             self.r_params["ai_result"] = {
                 "tests": result.get("tests", []),
                 "solution": "",
@@ -153,8 +159,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             return
 
         if action == "create_task":
-            task_name = self.get_argument("task_name", "").strip()
-            title = self.get_argument("title", "").strip() or task_name
+            title = title or task_name
 
             if not task_name:
                 self.service.add_notification(
@@ -269,6 +274,8 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
         self.r_params = self.render_params()
         self.r_params["prompt"] = prompt
+        self.r_params["task_name"] = task_name
+        self.r_params["title"] = title
         self.r_params["ai_result"] = {
             "tests": result.get("tests", []),
             "solution": result.get("solution", ""),

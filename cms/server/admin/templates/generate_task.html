@@ -8,6 +8,15 @@
 
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
+  <div class="form_group">
+    <label for="task_name">Task internal name (unique)</label>
+    <input id="task_name" name="task_name" type="text" required placeholder="lowercase, no spaces (use _), e.g. odd_number" style="width: 100%; max-width: 300px;" value="{{ task_name|default('') }}" />
+  </div>
+
+  <div class="form_group">
+    <label for="title">Task title</label>
+    <input id="title" name="title" type="text" placeholder="optional - if empty, internal name will be used" style="width: 300px;" value="{{ title|default('') }}" />
+  </div>
 
   <div class="form_group">
     <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem, example: Check if a number is even">{{ prompt|default('') }}</textarea>
@@ -77,6 +86,10 @@
     <form action="{{ url("tasks", "generate") }}" method="POST">
       {{ xsrf_form_html|safe }}
       <input type="hidden" name="action" value="create_task" />
+
+      <!-- PRENOSIMO vrijednosti -->
+      <input type="hidden" name="task_name" value="{{ task_name }}" />
+      <input type="hidden" name="title" value="{{ title }}" />
       <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
 
       {% if ai_result.tests %}
@@ -84,17 +97,6 @@
           <input type="hidden" name="existing_input" value="{{ test.input|e }}" />
         {% endfor %}
       {% endif %}
-
-      <div class="form_group">
-        <label for="task_name">Task internal name (unique)</label>
-        <input id="task_name" name="task_name" type="text" required />
-      </div>
-
-      <div class="form_group">
-        <label for="title">Task title</label>
-        <input id="title" name="title" type="text" />
-        <div class="hint">If blank, the internal name will be used.</div>
-      </div>
 
       <div class="form_group">
         <input type="submit" value="Create task" />
