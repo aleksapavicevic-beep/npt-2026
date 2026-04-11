@@ -6,6 +6,47 @@
   <h1>Generate task from description</h1>
 </div>
 
+<details class="form_group" style="margin-bottom: 20px;">
+  <summary><strong>How to use this page</strong></summary>
+  <div style="margin-top: 10px;">
+    <p>
+      This page helps you generate a programming task from a natural language description.
+    </p>
+    <ol>
+      <li>
+        Enter a unique <strong>Task internal name</strong> using lowercase letters and underscores, for example:
+        <code>odd_number</code>.
+      </li>
+      <li>
+        Optionally enter a <strong>Task title</strong>. If left empty, the internal name will be used.
+      </li>
+      <li>
+        In the large text area, describe the problem clearly. You can describe tasks with integers, arrays,
+        matrices, strings, characters, or mixed input formats.
+      </li>
+      <li>
+        Click <strong>Generate input generator and solution</strong> to let the AI generate:
+        <ul>
+          <li>an input generator</li>
+          <li>a reference solution</li>
+        </ul>
+      </li>
+      <li>
+        After generation, choose how many preview examples you want in <strong>Number of examples</strong>.
+      </li>
+      <li>
+        Click <strong>Play</strong> to preview generated input/output examples without creating the task yet.
+      </li>
+      <li>
+        If everything looks correct, click <strong>Create task</strong> to save the task.
+      </li>
+    </ol>
+    <p>
+      Tip: write the statement as clearly as possible, including input format, output format, and constraints if known.
+    </p>
+  </div>
+</details>
+
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
 
