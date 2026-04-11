@@ -171,13 +171,14 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.redirect(self.url("tasks", "generate"))
                 return
 
-            try:
-                result = cms_ai.generate_from_prompt(prompt, mode="generator_and_solution")
-            except cms_ai.AIError as error:
+            input_generator = self.get_argument("input_generator", "").strip()
+            solution = self.get_argument("solution", "").strip()
+
+            if not input_generator and not solution:
                 self.service.add_notification(
                     make_datetime(),
-                    "AI generation failed",
-                    str(error)
+                    "Missing generated code",
+                    "Please generate input generator and solution first."
                 )
                 self.redirect(self.url("tasks", "generate"))
                 return
@@ -198,18 +199,29 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.sql_session.add(dataset)
             task.active_dataset = dataset
 
-            solution = result.get("solution", "")
+            if input_generator:
+                generator_digest = self.service.file_cacher.put_file_content(
+                    input_generator.encode("utf-8"),
+                    desc="%s input generator" % task_name
+                )
+                generator_attachment = Attachment(
+                    filename="input_generator.c",
+                    digest=generator_digest,
+                    task=task,
+                )
+                self.sql_session.add(generator_attachment)
+
             if solution:
                 solution_digest = self.service.file_cacher.put_file_content(
                     solution.encode("utf-8"),
                     desc="%s solution" % task_name
                 )
-                attachment = Attachment(
-                    filename="solution.py",
+                solution_attachment = Attachment(
+                    filename="solution.c",
                     digest=solution_digest,
                     task=task,
                 )
-                self.sql_session.add(attachment)
+                self.sql_session.add(solution_attachment)
 
             if self.try_commit():
                 self.service.proxy_service.reinitialize()

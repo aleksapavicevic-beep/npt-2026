@@ -20,14 +20,7 @@
   </div>
 
   <div class="form_group">
-    <textarea
-      id="prompt"
-      name="prompt"
-      rows="16"
-      cols="80"
-      required
-      placeholder="Describe the problem, example: Check if a number is even"
-    >{{ prompt|default('') }}</textarea>
+    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem, example: Check if a number is even" >{{ prompt|default('') }}</textarea>
   </div>
 
   <div class="form_group">
@@ -54,18 +47,7 @@
     </div>
   {% endif %}
 
-  {% if ai_result.input_generator %}
-    <h3>Input generator</h3>
-    <pre>{{ ai_result.input_generator }}</pre>
-  {% endif %}
-
-  {% if ai_result.solution %}
-    <h3>Solution</h3>
-    <pre>{{ ai_result.solution }}</pre>
-  {% endif %}
-
   {% if ai_result.can_create_task %}
-    <h3>Create a new task from this output</h3>
     <form action="{{ url("tasks", "generate") }}" method="POST">
       {{ xsrf_form_html|safe }}
       <input type="hidden" name="action" value="create_task" />
@@ -74,10 +56,35 @@
       <input type="hidden" name="title" value="{{ title }}" />
       <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
 
+      {% if ai_result.input_generator %}
+        <h3>Input generator</h3>
+        <div class="form_group">
+          <textarea id="input_generator" name="input_generator" rows="14" cols="100" >{{ ai_result.input_generator }}</textarea>
+        </div>
+      {% endif %}
+
+      {% if ai_result.solution %}
+        <h3>Solution</h3>
+        <div class="form_group">
+          <textarea id="solution" name="solution" rows="18" cols="100"" >{{ ai_result.solution }}</textarea>
+        </div>
+      {% endif %}
+
+      <h3>Create a new task from this output</h3>
       <div class="form_group">
         <input type="submit" value="Create task" />
       </div>
     </form>
+  {% else %}
+    {% if ai_result.input_generator %}
+      <h3>Input generator</h3>
+      <pre>{{ ai_result.input_generator }}</pre>
+    {% endif %}
+
+    {% if ai_result.solution %}
+      <h3>Solution</h3>
+      <pre>{{ ai_result.solution }}</pre>
+    {% endif %}
   {% endif %}
 
   {% if ai_result.raw %}
