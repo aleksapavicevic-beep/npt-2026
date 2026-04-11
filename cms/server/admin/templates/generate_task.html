@@ -20,11 +20,10 @@
   </div>
 
   <div class="form_group">
-    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem, example: Check if a number is even" >{{ prompt|default('') }}</textarea>
+    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem, example: Check if a number is even">{{ prompt|default('') }}</textarea>
   </div>
 
   <div class="form_group">
-    <button type="submit" name="action" value="play">Play</button>
     <button type="submit" name="action" value="generate_all">Generate input generator and solution</button>
   </div>
 </form>
@@ -50,7 +49,6 @@
   {% if ai_result.can_create_task %}
     <form action="{{ url("tasks", "generate") }}" method="POST">
       {{ xsrf_form_html|safe }}
-      <input type="hidden" name="action" value="create_task" />
 
       <input type="hidden" name="task_name" value="{{ task_name }}" />
       <input type="hidden" name="title" value="{{ title }}" />
@@ -59,20 +57,58 @@
       {% if ai_result.input_generator %}
         <h3>Input generator</h3>
         <div class="form_group">
-          <textarea id="input_generator" name="input_generator" rows="14" cols="100" >{{ ai_result.input_generator }}</textarea>
+          <textarea id="input_generator" name="input_generator" rows="14" cols="100">{{ ai_result.input_generator }}</textarea>
         </div>
       {% endif %}
 
       {% if ai_result.solution %}
         <h3>Solution</h3>
         <div class="form_group">
-          <textarea id="solution" name="solution" rows="18" cols="100"" >{{ ai_result.solution }}</textarea>
+          <textarea id="solution" name="solution" rows="18" cols="100">{{ ai_result.solution }}</textarea>
         </div>
       {% endif %}
 
-      <h3>Create a new task from this output</h3>
       <div class="form_group">
-        <input type="submit" value="Create task" />
+        <label for="num_examples">Number of examples</label>
+        <input
+          id="num_examples"
+          name="num_examples"
+          type="number"
+          min="1"
+          max="10"
+          value="{{ num_examples|default(3) }}"
+          style="width: 100px;"
+        />
+      </div>
+
+      {% if preview_rows %}
+        <h3>Generated examples preview</h3>
+        <table class="bordered">
+          <thead>
+            <tr>
+              <th>Input</th>
+              <th>Output</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview_rows %}
+              <tr>
+                <td><pre>{{ row.input }}</pre></td>
+                <td><pre>{{ row.output }}</pre></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% endif %}
+
+      {% if generator_error %}
+        <h3>Execution error</h3>
+        <pre>{{ generator_error }}</pre>
+      {% endif %}
+
+      <div class="form_group">
+        <button type="submit" name="action" value="play">Play</button>
+        <button type="submit" name="action" value="create_task">Create task</button>
       </div>
     </form>
   {% else %}

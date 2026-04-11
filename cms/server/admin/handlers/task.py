@@ -41,6 +41,7 @@ from cms.ai_grading import AI_GRADING_RULES_FILENAME
 from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Testcase
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
+from ..code_runner import run_generator_and_solution_multiple
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,11 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params["task_name"] = ""
         self.r_params["title"] = ""
         self.r_params["ai_result"] = None
+        self.r_params["generator_preview"] = ""
+        self.r_params["generator_error"] = ""
+        self.r_params["solution_preview"] = ""
+        self.r_params["preview_rows"] = []
+        self.r_params["num_examples"] = 3
         self.render("generate_task.html", **self.r_params)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
@@ -110,6 +116,18 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         prompt = self.get_argument("prompt", "").strip()
         task_name = self.get_argument("task_name", "").strip()
         title = self.get_argument("title", "").strip()
+        input_generator = self.get_argument("input_generator", "").strip()
+        solution = self.get_argument("solution", "").strip()
+
+        try:
+            num_examples = int(self.get_argument("num_examples", "3"))
+        except (TypeError, ValueError):
+            num_examples = 3
+
+        if num_examples < 1:
+            num_examples = 1
+        if num_examples > 10:
+            num_examples = 10
 
         if not prompt:
             self.service.add_notification(
@@ -123,29 +141,70 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         action = self.get_argument("action", "")
 
         if action == "play":
-            try:
-                result = cms_ai.generate_from_prompt(prompt, mode="solution_only")
-            except cms_ai.AIError as error:
+            generator_preview = ""
+            solution_preview = ""
+            generator_error = ""
+            preview_rows = []
+
+            if not input_generator:
                 self.service.add_notification(
                     make_datetime(),
-                    "AI generation failed",
-                    str(error)
+                    "Missing input generator",
+                    "Please generate the input generator first."
                 )
                 self.redirect(self.url("tasks", "generate"))
                 return
+
+            if not solution:
+                self.service.add_notification(
+                    make_datetime(),
+                    "Missing solution",
+                    "Please generate the solution first."
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            run_result = run_generator_and_solution_multiple(
+                input_generator,
+                solution,
+                num_examples,
+            )
+
+            if run_result["ok"]:
+                preview_rows = run_result.get("preview_rows", [])
+                if preview_rows:
+                    generator_preview = preview_rows[0].get("input", "")
+                    solution_preview = preview_rows[0].get("output", "")
+            else:
+                failed_part = run_result.get("failed_part", "unknown")
+                stage = run_result.get("stage", "unknown")
+                generator_error = "[%s - %s]\n%s" % (
+                    failed_part,
+                    stage,
+                    run_result.get("output", "")
+                )
+                preview_rows = run_result.get("preview_rows", [])
+                if preview_rows:
+                    generator_preview = preview_rows[0].get("input", "")
+                    solution_preview = preview_rows[0].get("output", "")
 
             self.r_params = self.render_params()
             self.r_params["prompt"] = prompt
             self.r_params["task_name"] = task_name
             self.r_params["title"] = title
+            self.r_params["generator_preview"] = generator_preview
+            self.r_params["solution_preview"] = solution_preview
+            self.r_params["generator_error"] = generator_error
+            self.r_params["preview_rows"] = preview_rows
+            self.r_params["num_examples"] = num_examples
             self.r_params["ai_result"] = {
                 "tests": [],
-                "input_generator": "",
-                "solution": result.get("solution", ""),
-                "meta": result.get("meta", {}),
-                "raw": result,
+                "input_generator": input_generator,
+                "solution": solution,
+                "meta": {},
+                "raw": None,
                 "show_outputs": False,
-                "can_create_task": False,
+                "can_create_task": bool(input_generator or solution),
             }
             self.render("generate_task.html", **self.r_params)
             return
@@ -170,9 +229,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 )
                 self.redirect(self.url("tasks", "generate"))
                 return
-
-            input_generator = self.get_argument("input_generator", "").strip()
-            solution = self.get_argument("solution", "").strip()
 
             if not input_generator and not solution:
                 self.service.add_notification(
@@ -246,6 +302,11 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params["prompt"] = prompt
         self.r_params["task_name"] = task_name
         self.r_params["title"] = title
+        self.r_params["generator_preview"] = ""
+        self.r_params["generator_error"] = ""
+        self.r_params["solution_preview"] = ""
+        self.r_params["preview_rows"] = []
+        self.r_params["num_examples"] = num_examples
         self.r_params["ai_result"] = {
             "tests": [],
             "input_generator": result.get("input_generator", ""),
