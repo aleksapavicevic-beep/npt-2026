@@ -2,13 +2,22 @@
 
 import os
 import re
+import secrets
 import subprocess
 import tempfile
+import time
 from typing import Dict, List
 
 
 COMPILE_TIMEOUT = 10
 RUN_TIMEOUT = 2
+MAX_UNIQUE_GENERATION_ATTEMPTS = 10
+
+MAX_GENERATED_INPUT_CHARS = 20000
+MAX_GENERATED_INPUT_LINES = 500
+MAX_GENERATED_LINE_CHARS = 1000
+MAX_TOKEN_CHARS = 256
+MAX_ABS_INTEGER = 10**9
 
 
 LANGUAGE_CONFIG = {
@@ -95,11 +104,121 @@ def _extract_java_class_name(source_code: str) -> str:
     return "Main"
 
 
+def _make_generation_seed() -> str:
+    return f"{time.time_ns()}-{secrets.token_hex(8)}"
+
+
+def _is_printable_input_char(ch: str) -> bool:
+    return ch == "\n" or ch == "\t" or (" " <= ch <= "~")
+
+
+def _validate_generated_input(input_text: str) -> Dict[str, str]:
+    if not input_text:
+        return {
+            "ok": False,
+            "stage": "sanity",
+            "output": "Generated input is empty.",
+        }
+
+    if len(input_text) > MAX_GENERATED_INPUT_CHARS:
+        return {
+            "ok": False,
+            "stage": "sanity",
+            "output": (
+                f"Generated input is too large "
+                f"({len(input_text)} chars > {MAX_GENERATED_INPUT_CHARS})."
+            ),
+        }
+
+    lines = input_text.splitlines()
+    if len(lines) > MAX_GENERATED_INPUT_LINES:
+        return {
+            "ok": False,
+            "stage": "sanity",
+            "output": (
+                f"Generated input has too many lines "
+                f"({len(lines)} > {MAX_GENERATED_INPUT_LINES})."
+            ),
+        }
+
+    for idx, line in enumerate(lines, start=1):
+        if len(line) > MAX_GENERATED_LINE_CHARS:
+            return {
+                "ok": False,
+                "stage": "sanity",
+                "output": (
+                    f"Generated input line {idx} is too long "
+                    f"({len(line)} chars > {MAX_GENERATED_LINE_CHARS})."
+                ),
+            }
+
+    for idx, ch in enumerate(input_text):
+        if not _is_printable_input_char(ch):
+            return {
+                "ok": False,
+                "stage": "sanity",
+                "output": (
+                    "Generated input contains non-printable or unsupported "
+                    f"character at position {idx}."
+                ),
+            }
+
+    tokens = input_text.split()
+    if not tokens:
+        return {
+            "ok": False,
+            "stage": "sanity",
+            "output": "Generated input contains no tokens.",
+        }
+
+    for token in tokens:
+        if len(token) > MAX_TOKEN_CHARS:
+            return {
+                "ok": False,
+                "stage": "sanity",
+                "output": (
+                    f"Generated input contains an excessively long token "
+                    f"({len(token)} chars > {MAX_TOKEN_CHARS})."
+                ),
+            }
+
+        if re.fullmatch(r"[+-]?\d+", token):
+            try:
+                value = int(token)
+            except Exception:
+                return {
+                    "ok": False,
+                    "stage": "sanity",
+                    "output": "Generated input contains an invalid integer token.",
+                }
+
+            if abs(value) > MAX_ABS_INTEGER:
+                return {
+                    "ok": False,
+                    "stage": "sanity",
+                    "output": (
+                        f"Generated input contains a suspiciously large integer "
+                        f"({value}); refusing preview values above ±{MAX_ABS_INTEGER}."
+                    ),
+                }
+
+    return {
+        "ok": True,
+        "stage": "done",
+        "output": "",
+    }
+
+
 def _run_subprocess(
     command: List[str],
     input_text: str = "",
     timeout: int = RUN_TIMEOUT,
+    extra_env: Dict[str, str] | None = None,
 ) -> Dict[str, str]:
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+
     try:
         result = subprocess.run(
             command,
@@ -108,6 +227,7 @@ def _run_subprocess(
             stderr=subprocess.PIPE,
             text=True,
             timeout=timeout,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return {
@@ -140,6 +260,8 @@ def _compile_and_run_code(
     source_code: str,
     language: str = "c",
     input_text: str = "",
+    program_args: List[str] | None = None,
+    extra_env: Dict[str, str] | None = None,
 ) -> Dict[str, str]:
     normalized_language = _normalize_language(language)
 
@@ -151,6 +273,7 @@ def _compile_and_run_code(
         }
 
     config = LANGUAGE_CONFIG[normalized_language]
+    program_args = program_args or []
 
     with tempfile.TemporaryDirectory() as tmpdir:
         if normalized_language == "java":
@@ -202,11 +325,16 @@ def _compile_and_run_code(
                 "-cp",
                 tmpdir,
                 class_name,
-            ]
+            ] + program_args
         else:
-            run_cmd = config["run_cmd"](source_path, binary_path)
+            run_cmd = config["run_cmd"](source_path, binary_path) + program_args
 
-        return _run_subprocess(run_cmd, input_text=input_text, timeout=RUN_TIMEOUT)
+        return _run_subprocess(
+            run_cmd,
+            input_text=input_text,
+            timeout=RUN_TIMEOUT,
+            extra_env=extra_env,
+        )
 
 
 def run_code(
@@ -225,8 +353,17 @@ def run_generator_and_solution(
     generator_code: str,
     solution_code: str,
     language: str = "c",
+    seed: str | None = None,
 ) -> Dict[str, str]:
-    generator_result = _compile_and_run_code(generator_code, language)
+    if seed is None:
+        seed = _make_generation_seed()
+
+    generator_result = _compile_and_run_code(
+        generator_code,
+        language,
+        program_args=[seed],
+        extra_env={"CMS_GENERATION_SEED": seed},
+    )
 
     if not generator_result["ok"]:
         return {
@@ -236,9 +373,22 @@ def run_generator_and_solution(
             "output": generator_result["output"],
             "generated_input": "",
             "generated_output": "",
+            "seed": seed,
         }
 
     generated_input = generator_result["output"]
+
+    validation_result = _validate_generated_input(generated_input)
+    if not validation_result["ok"]:
+        return {
+            "ok": False,
+            "failed_part": "generator",
+            "stage": validation_result["stage"],
+            "output": validation_result["output"],
+            "generated_input": generated_input,
+            "generated_output": "",
+            "seed": seed,
+        }
 
     solution_result = _compile_and_run_code(solution_code, language, generated_input)
 
@@ -250,6 +400,7 @@ def run_generator_and_solution(
             "output": solution_result["output"],
             "generated_input": generated_input,
             "generated_output": "",
+            "seed": seed,
         }
 
     return {
@@ -259,6 +410,7 @@ def run_generator_and_solution(
         "output": "",
         "generated_input": generated_input,
         "generated_output": solution_result["output"],
+        "seed": seed,
     }
 
 
@@ -269,27 +421,59 @@ def run_generator_and_solution_multiple(
     language: str = "c",
 ) -> Dict[str, object]:
     preview_rows: List[Dict[str, str]] = []
+    seen_inputs = set()
+    last_error = ""
 
     for _ in range(num_examples):
-        run_result = run_generator_and_solution(
-            generator_code,
-            solution_code,
-            language,
-        )
+        accepted = False
 
-        if not run_result["ok"]:
+        for _attempt in range(MAX_UNIQUE_GENERATION_ATTEMPTS):
+            seed = _make_generation_seed()
+            run_result = run_generator_and_solution(
+                generator_code,
+                solution_code,
+                language,
+                seed=seed,
+            )
+
+            if not run_result["ok"]:
+                stage = run_result.get("stage", "")
+                if stage == "sanity":
+                    last_error = run_result.get("output", "")
+                    continue
+
+                return {
+                    "ok": False,
+                    "failed_part": run_result.get("failed_part", ""),
+                    "stage": stage,
+                    "output": run_result.get("output", ""),
+                    "preview_rows": preview_rows,
+                }
+
+            generated_input = run_result.get("generated_input", "")
+            if generated_input in seen_inputs:
+                last_error = "Generator kept producing duplicate inputs."
+                continue
+
+            seen_inputs.add(generated_input)
+            preview_rows.append(
+                {
+                    "input": generated_input,
+                    "output": run_result.get("generated_output", ""),
+                }
+            )
+            accepted = True
+            break
+
+        if not accepted:
             return {
                 "ok": False,
-                "failed_part": run_result.get("failed_part", ""),
-                "stage": run_result.get("stage", ""),
-                "output": run_result.get("output", ""),
+                "failed_part": "generator",
+                "stage": "dedup",
+                "output": last_error
+                or "Could not generate enough unique valid inputs.",
                 "preview_rows": preview_rows,
             }
-
-        preview_rows.append({
-            "input": run_result.get("generated_input", ""),
-            "output": run_result.get("generated_output", ""),
-        })
 
     return {
         "ok": True,

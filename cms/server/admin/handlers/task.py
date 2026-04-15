@@ -26,6 +26,7 @@
 """Task-related handlers for AWS."""
 
 import logging
+import re
 import traceback
 
 import collections
@@ -82,14 +83,85 @@ def _language_label(language):
     return labels.get(normalized, "C")
 
 
+def _extract_possible_constraints_hint(prompt):
+    lines = [line.strip() for line in prompt.splitlines() if line.strip()]
+    constraint_like = []
+
+    patterns = [
+        r"<=",
+        r">=",
+        r"\bconstraint\b",
+        r"\bconstraints\b",
+        r"\bat most\b",
+        r"\bat least\b",
+        r"\bbetween\b",
+        r"\bup to\b",
+        r"\bno more than\b",
+        r"\blength\b",
+        r"\bsize\b",
+        r"\bcharacters?\b",
+        r"\bstring\b",
+        r"\barray\b",
+        r"\bmatrix\b",
+        r"\bgraph\b",
+        r"\btree\b",
+        r"\bnode\b",
+        r"\bvertex\b",
+        r"\bedge\b",
+        r"\b1e[0-9]+\b",
+        r"\b10\^[0-9]+\b",
+        r"\b[a-z]\s*≤\s*[a-z0-9]+\s*≤\s*[a-z0-9]+\b",
+    ]
+
+    for line in lines:
+        lowered = line.lower()
+        if any(re.search(pattern, lowered) for pattern in patterns):
+            constraint_like.append(line)
+
+    if not constraint_like:
+        return ""
+
+    constraint_like = constraint_like[:12]
+
+    return (
+        "Possible constraints and format hints extracted from the statement:\n- "
+        + "\n- ".join(constraint_like)
+    )
+
+
 def _build_generation_prompt(prompt, language):
     language_name = _language_label(language)
+    constraints_hint = _extract_possible_constraints_hint(prompt)
+
+    extra_hint = ""
+    if constraints_hint:
+        extra_hint = "\n\n" + constraints_hint + "\n"
 
     return (
         "Generate both the input generator and the reference solution in %s.\n"
         "Use %s for all generated code unless explicitly stated otherwise in the task description.\n\n"
+        "Important requirements for the input generator:\n"
+        "1. It must strictly follow the input format from the task statement.\n"
+        "2. It must respect all stated and implied constraints.\n"
+        "3. It must not invent unrelated lines, values, sections, or tokens.\n"
+        "4. It must generate valid and realistic examples, not nonsense data.\n"
+        "5. If constraints are missing, infer conservative reasonable limits from the statement and keep inputs modest.\n"
+        "6. Prefer natural and meaningful values whenever possible.\n"
+        "7. If the task has a natural notion of positive vs negative examples, generate a healthy mix of both kinds.\n"
+        "8. Include edge cases in the generator output distribution, not just typical random cases.\n"
+        "9. Edge cases may include minimum size, maximum reasonable size, repeated characters, repeated values, sorted data, reverse-sorted data, all-equal values, single-element cases, empty-like boundary representations if valid, and specially structured tricky cases.\n"
+        "10. If the task is about words or strings, prefer readable lowercase words or simple structured strings when possible instead of meaningless random character noise, unless the statement explicitly requires arbitrary strings.\n"
+        "11. If the task is about checking a property, generate both cases where the property holds and cases where it does not hold.\n"
+        "12. If the task is about palindromes, balance, validity, membership, ordering, equality, uniqueness, or feasibility, ensure the generator can produce both satisfying and non-satisfying examples.\n"
+        "13. Do not generate absurdly large integers, giant arrays, or very long strings unless the statement clearly requires them.\n"
+        "14. For strings, use only the alphabet and structure implied by the statement.\n"
+        "15. For arrays, matrices, trees, or graphs, generate structures that match the exact required layout.\n"
+        "16. The generator must be deterministic for a given seed, but different seeds should usually produce different valid inputs.\n"
+        "17. The generator should have variety across seeds: some seeds should produce ordinary cases, some should produce edge cases, and some should produce tricky counterexamples.\n"
+        "%s\n"
+        "Problem description:\n"
         "%s"
-    ) % (language_name, language_name, prompt)
+    ) % (language_name, language_name, extra_hint, prompt)
 
 
 class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):

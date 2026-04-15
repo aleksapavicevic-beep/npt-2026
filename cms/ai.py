@@ -293,7 +293,7 @@ def _build_system_prompt(mode: str) -> str:
     if mode == "generator_and_solution":
         return (
             "Return exactly one valid JSON object and no other text. "
-            'The JSON must contain these keys: '
+            "The JSON must contain these keys: "
             '"input_generator" (a string containing only a complete source file that generates valid input for the task), '
             '"solution" (a string containing only the complete source file in the required language that solves the task), '
             'and optionally "meta" (an object). '
@@ -302,8 +302,26 @@ def _build_system_prompt(mode: str) -> str:
             "Both programs must be properly formatted across multiple lines with standard indentation and line breaks, as written by a real programmer. "
             "Do not put the entire code on a single line. "
             "If the problem statement does not explicitly require a language, use C for both programs. "
-            "The input generator must print valid example input for the described task. "
-            "The solution must correctly solve the described task for such input. "
+            "The input generator must generate valid random input for the described task. "
+            "The input generator MUST strictly follow the input format and all stated or implied constraints from the problem description. "
+            "Do not invent unrelated fields, extra lines, extra tokens, or extra sections. "
+            "If the task uses integers, keep them inside the valid range and use reasonable values unless the task explicitly requires very large edge cases. "
+            "If the task uses arrays, strings, graphs, or matrices, their sizes and contents must stay within valid bounds and match the exact required format. "
+            "If the task uses strings, generate only strings that match the required alphabet, structure, and length limits. "
+            "Prefer natural, meaningful, and human-readable values whenever possible rather than meaningless random noise. "
+            "If the task is about words or text, prefer readable lowercase words, simple structured strings, or intentionally constructed examples instead of arbitrary gibberish, unless the statement explicitly requires arbitrary strings. "
+            "Do not generate absurdly long strings, huge arrays, enormous numbers, or nonsensical random data unless the problem constraints explicitly allow and require them. "
+            "Prefer realistic valid examples covering small, medium, and boundary cases while remaining inside the allowed limits. "
+            "Include edge cases in the generator's distribution, not just ordinary random cases. "
+            "If the task has a natural notion of positive and negative examples, the generator should be able to produce both kinds across different seeds. "
+            "If the task checks a property such as palindrome, ordering, equality, uniqueness, validity, membership, balance, feasibility, or consistency, ensure that different seeds can produce both satisfying and non-satisfying inputs. "
+            "Use a healthy mix of ordinary cases, tricky counterexamples, and edge cases across seeds. "
+            "If some constraints are missing, infer conservative reasonable limits from the task statement and keep generated inputs modest rather than extreme. "
+            "The input generator MUST depend on an external seed. "
+            "It must read the seed from command-line argument argv[1] if available; otherwise from environment variable CMS_GENERATION_SEED if available; otherwise fall back to current time. "
+            "Different seeds must normally produce different valid inputs. "
+            "Do not hardcode a fixed sample input unless the task itself has only one possible valid input. "
+            "The solution must correctly solve the described task for such generated input. "
             "Do not include tests. Do not include outputs. "
             "Output must be strictly valid JSON only. "
             "Do not include markdown fences, comments outside the JSON, placeholders, or any extra text."
@@ -354,8 +372,32 @@ def _stub_response(mode: str) -> Dict[str, Any]:
 
     if mode == "generator_and_solution":
         return {
-            "input_generator": "#include <stdio.h>\n\nint main() {\n    printf(\"3 5\\n\");\n    return 0;\n}\n",
-            "solution": "#include <stdio.h>\n\nint main() {\n    int a, b;\n    scanf(\"%d %d\", &a, &b);\n    printf(\"%d\\n\", a + b);\n    return 0;\n}\n",
+            "input_generator": (
+                "#include <stdio.h>\n"
+                "#include <stdlib.h>\n"
+                "#include <time.h>\n"
+                "\n"
+                "int main(int argc, char **argv) {\n"
+                "    unsigned int seed;\n"
+                "    char *env_seed;\n"
+                "\n"
+                "    if (argc > 1) {\n"
+                "        seed = (unsigned int)strtoul(argv[1], NULL, 10);\n"
+                "    } else {\n"
+                '        env_seed = getenv("CMS_GENERATION_SEED");\n'
+                "        if (env_seed != NULL) {\n"
+                "            seed = (unsigned int)strtoul(env_seed, NULL, 10);\n"
+                "        } else {\n"
+                "            seed = (unsigned int)time(NULL);\n"
+                "        }\n"
+                "    }\n"
+                "\n"
+                "    srand(seed);\n"
+                '    printf("%d %d\\n", rand() % 100 + 1, rand() % 100 + 1);\n'
+                "    return 0;\n"
+                "}\n"
+            ),
+            "solution": '#include <stdio.h>\n\nint main() {\n    int a, b;\n    scanf("%d %d", &a, &b);\n    printf("%d\\n", a + b);\n    return 0;\n}\n',
             "meta": {
                 "note": "AI integration is disabled; returning stub generator and solution response.",
                 "model": None,
