@@ -28,6 +28,17 @@ class TestAIGradingHelpers(unittest.TestCase):
         self.assertEqual(rules[0].name, "Use recursion")
         self.assertEqual(rules[0].penalty_multiplier, 0.5)
 
+    def test_infer_rules_from_statement_text_detects_recursive_requirement_with_iterative_penalty(self):
+        rules = cms_ai_grading._infer_rules_from_statement_text(
+            "Potrebno je naci n-ti fibonacijev broj. Za maksimalan broj bodova "
+            "zadatak mora biti rijesen rekurzivno. Za iterativno resenje dobija "
+            "se 30% bodova manje od ukupnog broja bodova."
+        )
+
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0].name, "Use recursion")
+        self.assertEqual(rules[0].penalty_multiplier, 0.7)
+
     def test_load_task_ai_grading_config_parses_rules_attachment(self):
         file_cacher = Mock()
         file_cacher.get_file_content.return_value = b"""

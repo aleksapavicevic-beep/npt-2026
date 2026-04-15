@@ -84,6 +84,8 @@ RECURSION_REQUIREMENT_PATTERNS = (
     re.compile(r"\bkori(?:s|š)ćenje\s+rekurz(?:ije|ivnog\s+pristupa)\b", re.IGNORECASE),
     re.compile(r"\brekurzija\s+je\s+obavezna\b", re.IGNORECASE),
     re.compile(r"\brekurzivn[ioa]\s+rje(?:s|š)enje\b", re.IGNORECASE),
+    re.compile(r"\bmora(?:\s+da|\s+da\s+se|\s+biti)?\s+.*\brije(?:s|š)en[oa]?\s+rekurzivno\b", re.IGNORECASE),
+    re.compile(r"\bmora(?:\s+da|\s+da\s+se|\s+biti)?\s+.*\brekurzivno\b", re.IGNORECASE),
 )
 RECURSION_NON_REQUIREMENT_PATTERNS = (
     re.compile(r"\brecursive\s+or\s+iterative\b", re.IGNORECASE),
@@ -95,6 +97,20 @@ RECURSION_NON_REQUIREMENT_PATTERNS = (
     re.compile(r"\brekurz(?:ija|ivno)\s+ili\s+iterativno\b", re.IGNORECASE),
     re.compile(r"\biterativno\s+ili\s+rekurz(?:ija|ivno)\b", re.IGNORECASE),
     re.compile(r"\bmo(?:z|ž)e\s+i\s+rekurzivno\s+i\s+iterativno\b", re.IGNORECASE),
+)
+ITERATIVE_PENALTY_PATTERNS = (
+    re.compile(
+        r"\biterativ\w*\b.*?\b(\d{1,3})\s*%\s+bodova?\s+manje\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(\d{1,3})\s*%\s+bodova?\s+manje\b.*?\biterativ\w*\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\biterativ\w*\b.*?\bdobija\s+se\s+(\d{1,3})\s*%\s+manje\b",
+        re.IGNORECASE,
+    ),
 )
 CONTROL_KEYWORDS = {
     "if",
@@ -274,11 +290,20 @@ def _infer_rules_from_statement_text(statement_text: str) -> tuple[AIGradingRule
         return ()
 
     if any(pattern.search(normalized) for pattern in RECURSION_REQUIREMENT_PATTERNS):
+        penalty_multiplier = DEFAULT_INFERRED_PENALTY_MULTIPLIER
+        for pattern in ITERATIVE_PENALTY_PATTERNS:
+            match = pattern.search(normalized)
+            if match is None:
+                continue
+            percentage = int(match.group(1))
+            if 0 <= percentage <= 100:
+                penalty_multiplier = max(0.0, min(1.0, 1.0 - percentage / 100.0))
+                break
         return (
             AIGradingRule(
                 name="Use recursion",
                 requirement="The contestant must solve the task using recursion.",
-                penalty_multiplier=DEFAULT_INFERRED_PENALTY_MULTIPLIER,
+                penalty_multiplier=penalty_multiplier,
             ),
         )
 
@@ -687,7 +712,7 @@ def _heuristic_result_for_rule(
         "explanation": (
             "Detected direct recursion in the submitted code."
             if compliant
-            else "Did not detect a self-recursive function in the submitted code."
+            else "Did not detect recursion through a self-recursive function in the submitted code."
         ),
         "evidence": evidence[:5],
         "applied_multiplier": 1.0 if compliant else rule.penalty_multiplier,

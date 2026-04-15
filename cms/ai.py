@@ -44,6 +44,78 @@ class AIError(Exception):
     """Raised when the AI service cannot complete the request."""
 
 
+def _provider_selected(configured_provider: str | None, expected: str) -> bool:
+    """Return whether a provider was explicitly selected."""
+
+    if configured_provider is None:
+        return False
+    normalized = configured_provider.strip().lower()
+    aliases = {
+        "openai": {"openai"},
+        "huggingface": {"huggingface", "hugging_face", "hf"},
+    }
+    return normalized in aliases[expected]
+
+
+def _extract_json_object(text: str) -> Dict[str, Any]:
+    """Parse a JSON object from a model response."""
+
+    candidates = [text.strip()]
+    stripped = text.strip()
+
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 3:
+            candidates.append("\n".join(lines[1:-1]).strip())
+
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        candidates.append(stripped[start : end + 1])
+
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        try:
+            result = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(result, dict):
+            return result
+
+    raise AIError("Model response did not contain a valid JSON object")
+
+
+def _raise_for_status(resp: requests.Response, provider: str) -> None:
+    """Raise AIError with a more actionable message on provider failures."""
+
+    try:
+        resp.raise_for_status()
+    except requests.HTTPError as exc:
+        details = None
+        try:
+            data = resp.json()
+            if isinstance(data, dict):
+                error = data.get("error")
+                if isinstance(error, dict):
+                    details = error.get("message") or error.get("type")
+                elif error:
+                    details = str(error)
+        except ValueError:
+            pass
+
+        if details is None:
+            details = resp.text.strip()
+        if details:
+            details = details[:300]
+            raise AIError(
+                f"{provider} request failed ({resp.status_code}): {details}"
+            ) from exc
+        raise AIError(f"{provider} request failed ({resp.status_code})") from exc
+
+
 class LLMClient:
     """Interface for communication with an LLM provider."""
 
