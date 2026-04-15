@@ -4,7 +4,7 @@
 # Copyright © 2010-2013 Giovanni Mascellani <mascellani@poisson.phc.unipi.it>
 # Copyright © 2010-2018 Stefano Maggiolo <s.maggiolo@gmail.com>
 # Copyright © 2010-2012 Matteo Boscariol <boscarim@hotmail.com>
-# Copyright © 2012-2018 Luca Wehrstedt <l.wehrstedt@gmail.com>
+# Copyright © 2012-2018 Luca Wehrstedt <luca.wehrstedt@gmail.com>
 # Copyright © 2014 Artem Iglikov <artem.iglikov@gmail.com>
 # Copyright © 2014 Fabian Gundlach <320pointsguy@gmail.com>
 # Copyright © 2016 Myungwoo Chun <mc.tamaki@gmail.com>
@@ -42,6 +42,7 @@ from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Te
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
 from ..code_runner import run_generator_and_solution_multiple
+from ..pdf_utils import text_to_pdf_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -307,24 +308,32 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             task.active_dataset = dataset
 
             if input_generator:
+                generator_pdf = text_to_pdf_bytes(
+                    input_generator,
+                    title="%s - Input Generator" % task_name,
+                )
                 generator_digest = self.service.file_cacher.put_file_content(
-                    input_generator.encode("utf-8"),
-                    desc="%s input generator" % task_name
+                    generator_pdf,
+                    desc="%s input generator pdf" % task_name
                 )
                 generator_attachment = Attachment(
-                    filename="input_generator.c",
+                    filename="input_generator.pdf",
                     digest=generator_digest,
                     task=task,
                 )
                 self.sql_session.add(generator_attachment)
 
             if solution:
+                solution_pdf = text_to_pdf_bytes(
+                    solution,
+                    title="%s - Solution" % task_name,
+                )
                 solution_digest = self.service.file_cacher.put_file_content(
-                    solution.encode("utf-8"),
-                    desc="%s solution" % task_name
+                    solution_pdf,
+                    desc="%s solution pdf" % task_name
                 )
                 solution_attachment = Attachment(
-                    filename="solution.c",
+                    filename="solution.pdf",
                     digest=solution_digest,
                     task=task,
                 )
