@@ -71,6 +71,88 @@ class TestAIGradingHelpers(unittest.TestCase):
         self.assertEqual(config.rules[0].name, "Use recursion")
         self.assertEqual(config.rules[0].penalty_multiplier, 0.5)
 
+    def test_load_task_ai_grading_payload_preserves_disabled_manual_config(self):
+        file_cacher = Mock()
+        file_cacher.get_file_content.return_value = b"""
+        {
+          "enabled": false,
+          "problem_context": "Professor supplied context.",
+          "combine_penalties": "product",
+          "rules": []
+        }
+        """
+
+        task = SimpleNamespace(
+            attachments={
+                cms_ai_grading.AI_GRADING_RULES_FILENAME: SimpleNamespace(
+                    digest="rules-digest"
+                )
+            }
+        )
+
+        payload = cms_ai_grading.load_task_ai_grading_payload(task, file_cacher)
+
+        self.assertIsNotNone(payload)
+        self.assertFalse(payload["enabled"])
+        self.assertEqual(payload["problem_context"], "Professor supplied context.")
+        self.assertEqual(payload["combine_penalties"], "product")
+        self.assertEqual(payload["rules"], [])
+
+    @patch("cms.ai_grading._extract_pdf_text")
+    @patch("cms.ai_grading._request_json_from_model")
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "env-key"}, clear=True)
+    def test_infer_task_ai_grading_payload_from_statement_returns_canonical_payload(
+        self, mock_request_json_from_model, mock_extract_pdf_text
+    ):
+        mock_extract_pdf_text.return_value = (
+            "Compute factorial of n. The solution must use recursion."
+        )
+        mock_request_json_from_model.return_value = {
+            "problem_context": "Compute factorial of n.",
+            "combine_penalties": "minimum",
+            "rules": [
+                {
+                    "name": "Use recursion",
+                    "requirement": "The contestant must solve the task using recursion.",
+                    "penalty_multiplier": 0.5,
+                    "languages": ["Python 3 / CPython"],
+                }
+            ],
+        }
+
+        file_cacher = Mock()
+        file_cacher.get_file_content.return_value = b"%PDF fake"
+        task = SimpleNamespace(
+            name="factorial",
+            title="Factorial",
+            attachments={},
+            statements={"en": SimpleNamespace(digest="statement-digest")},
+        )
+
+        with patch.object(
+            cms_ai_grading.config,
+            "ai",
+            SimpleNamespace(
+                enabled=True,
+                provider="openai",
+                endpoint=None,
+                api_key=None,
+                model="gpt-4o-mini",
+                timeout=12.0,
+            ),
+        ):
+            payload = cms_ai_grading.infer_task_ai_grading_payload_from_statement(
+                task, file_cacher
+            )
+
+        self.assertIsNotNone(payload)
+        self.assertTrue(payload["enabled"])
+        self.assertEqual(payload["problem_context"], "Compute factorial of n.")
+        self.assertEqual(payload["combine_penalties"], "minimum")
+        self.assertEqual(len(payload["rules"]), 1)
+        self.assertEqual(payload["rules"][0]["languages"], ["Python 3 / CPython"])
+        mock_request_json_from_model.assert_called_once()
+
     @patch("cms.ai_grading._extract_pdf_text")
     @patch("cms.ai_grading._request_json_from_model")
     @patch.dict("os.environ", {"OPENAI_API_KEY": "env-key"}, clear=True)

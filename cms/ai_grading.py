@@ -140,6 +140,91 @@ class AIGradingConfig:
     rules: tuple[AIGradingRule, ...]
 
 
+def _coerce_bool(value: Any, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+    return bool(value)
+
+
+def _rule_to_payload(rule: AIGradingRule) -> dict[str, Any]:
+    payload = {
+        "name": rule.name,
+        "requirement": rule.requirement,
+        "penalty_multiplier": rule.penalty_multiplier,
+    }
+    if rule.languages is not None:
+        payload["languages"] = list(rule.languages)
+    return payload
+
+
+def normalize_ai_grading_payload(
+    payload: Any, *, allow_empty_rules: bool = False
+) -> dict[str, Any]:
+    """Validate and normalize a raw AI grading payload for storage."""
+
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"{AI_GRADING_RULES_FILENAME} must contain a top-level JSON object."
+        )
+
+    enabled = _coerce_bool(payload.get("enabled", True), default=True)
+    combine_penalties = str(payload.get("combine_penalties", "product")).strip().lower()
+    if combine_penalties not in SUPPORTED_COMBINE_PENALTIES:
+        raise ValueError(
+            "combine_penalties must be one of: "
+            + ", ".join(sorted(SUPPORTED_COMBINE_PENALTIES))
+        )
+
+    raw_rules = payload.get("rules", [])
+    if raw_rules is None:
+        raw_rules = []
+    if not isinstance(raw_rules, list):
+        raise ValueError(f"{AI_GRADING_RULES_FILENAME} must define a 'rules' list.")
+
+    if enabled and not allow_empty_rules and len(raw_rules) == 0:
+        raise ValueError(
+            f"{AI_GRADING_RULES_FILENAME} must define a non-empty 'rules' list."
+        )
+
+    rules = [
+        _rule_to_payload(_parse_rule(raw_rule, index))
+        for index, raw_rule in enumerate(raw_rules, start=1)
+    ]
+
+    if enabled and len(rules) == 0 and not allow_empty_rules:
+        raise ValueError(
+            f"{AI_GRADING_RULES_FILENAME} must define a non-empty 'rules' list."
+        )
+
+    return {
+        "enabled": enabled,
+        "problem_context": str(payload.get("problem_context", "")).strip(),
+        "combine_penalties": combine_penalties,
+        "rules": rules,
+    }
+
+
+def ai_grading_config_to_payload(
+    config: AIGradingConfig, *, enabled: bool = True
+) -> dict[str, Any]:
+    """Convert an in-memory config into the JSON payload stored on tasks."""
+
+    return {
+        "enabled": enabled,
+        "problem_context": config.problem_context,
+        "combine_penalties": config.combine_penalties,
+        "rules": [_rule_to_payload(rule) for rule in config.rules],
+    }
+
+
 def is_internal_task_attachment(filename: str) -> bool:
     """Return whether the attachment filename is reserved for AI grading."""
 
@@ -250,34 +335,19 @@ def _parse_rule(raw_rule: Any, index: int) -> AIGradingRule:
 
 
 def _config_from_payload(payload: Any) -> AIGradingConfig | None:
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"{AI_GRADING_RULES_FILENAME} must contain a top-level JSON object."
-        )
+    normalized_payload = normalize_ai_grading_payload(payload)
 
-    if payload.get("enabled", True) is False:
+    if not normalized_payload["enabled"]:
         return None
-
-    combine_penalties = str(payload.get("combine_penalties", "product")).strip().lower()
-    if combine_penalties not in SUPPORTED_COMBINE_PENALTIES:
-        raise ValueError(
-            "combine_penalties must be one of: "
-            + ", ".join(sorted(SUPPORTED_COMBINE_PENALTIES))
-        )
-
-    raw_rules = payload.get("rules")
-    if not isinstance(raw_rules, list) or len(raw_rules) == 0:
-        raise ValueError(f"{AI_GRADING_RULES_FILENAME} must define a non-empty 'rules' list.")
 
     rules = tuple(
         _parse_rule(raw_rule, index)
-        for index, raw_rule in enumerate(raw_rules, start=1)
+        for index, raw_rule in enumerate(normalized_payload["rules"], start=1)
     )
-    problem_context = str(payload.get("problem_context", "")).strip()
 
     return AIGradingConfig(
-        problem_context=problem_context,
-        combine_penalties=combine_penalties,
+        problem_context=normalized_payload["problem_context"],
+        combine_penalties=normalized_payload["combine_penalties"],
         rules=rules,
     )
 
@@ -408,14 +478,38 @@ def _load_task_ai_grading_config_from_statement(
     )
 
 
-def load_task_ai_grading_config(task: Any, file_cacher: "FileCacher") -> AIGradingConfig | None:
-    """Load AI grading configuration from the task's reserved attachment."""
+def infer_task_ai_grading_payload_from_statement(
+    task: Any, file_cacher: "FileCacher"
+) -> dict[str, Any] | None:
+    """Generate a canonical AI grading payload from task statements."""
+
+    config = _load_task_ai_grading_config_from_statement(task, file_cacher)
+    if config is None:
+        return None
+    return ai_grading_config_to_payload(config)
+
+
+def load_task_ai_grading_payload(
+    task: Any, file_cacher: "FileCacher"
+) -> dict[str, Any] | None:
+    """Load the raw AI grading payload stored on a task, if present."""
 
     attachment = task.attachments.get(AI_GRADING_RULES_FILENAME)
     if attachment is None:
-        return _load_task_ai_grading_config_from_statement(task, file_cacher)
+        return None
 
     payload = json.loads(_decode_text(file_cacher.get_file_content(attachment.digest)))
+    return normalize_ai_grading_payload(payload, allow_empty_rules=True)
+
+
+def load_task_ai_grading_config(
+    task: Any, file_cacher: "FileCacher"
+) -> AIGradingConfig | None:
+    """Load AI grading configuration from the task's reserved attachment."""
+
+    payload = load_task_ai_grading_payload(task, file_cacher)
+    if payload is None:
+        return _load_task_ai_grading_config_from_statement(task, file_cacher)
     return _config_from_payload(payload)
 
 
