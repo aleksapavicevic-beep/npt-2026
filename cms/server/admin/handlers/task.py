@@ -4,7 +4,7 @@
 # Copyright © 2010-2013 Giovanni Mascellani <mascellani@poisson.phc.unipi.it>
 # Copyright © 2010-2018 Stefano Maggiolo <s.maggiolo@gmail.com>
 # Copyright © 2010-2012 Matteo Boscariol <boscarim@hotmail.com>
-# Copyright © 2012-2018 Luca Wehrstedt <luca.wehrstedt@gmail.com>
+# Copyright © 2012-2018 Luca Wehrstedt <l.wehrstedt@gmail.com>
 # Copyright © 2014 Artem Iglikov <artem.iglikov@gmail.com>
 # Copyright © 2014 Fabian Gundlach <320pointsguy@gmail.com>
 # Copyright © 2016 Myungwoo Chun <mc.tamaki@gmail.com>
@@ -44,6 +44,51 @@ from .base import BaseHandler, SimpleHandler, require_permission
 from ..code_runner import run_generator_and_solution_multiple
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_generation_language(language):
+    if not language:
+        return "c"
+
+    normalized = language.strip().lower()
+
+    aliases = {
+        "c++": "cpp",
+        "cc": "cpp",
+        "cxx": "cpp",
+        "py": "python",
+    }
+
+    if normalized in aliases:
+        return aliases[normalized]
+
+    if normalized in ("c", "cpp", "python", "java"):
+        return normalized
+
+    return "c"
+
+
+def _language_label(language):
+    normalized = _normalize_generation_language(language)
+
+    labels = {
+        "c": "C",
+        "cpp": "C++",
+        "python": "Python",
+        "java": "Java",
+    }
+
+    return labels.get(normalized, "C")
+
+
+def _build_generation_prompt(prompt, language):
+    language_name = _language_label(language)
+
+    return (
+        "Generate both the input generator and the reference solution in %s.\n"
+        "Use %s for all generated code unless explicitly stated otherwise in the task description.\n\n"
+        "%s"
+    ) % (language_name, language_name, prompt)
 
 
 class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
@@ -103,6 +148,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params["prompt"] = ""
         self.r_params["task_name"] = ""
         self.r_params["title"] = ""
+        self.r_params["language"] = "c"
         self.r_params["ai_result"] = None
         self.r_params["generator_preview"] = ""
         self.r_params["generator_error"] = ""
@@ -116,6 +162,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         prompt = self.get_argument("prompt", "").strip()
         task_name = self.get_argument("task_name", "").strip()
         title = self.get_argument("title", "").strip()
+        language = _normalize_generation_language(self.get_argument("language", "c"))
         input_generator = self.get_argument("input_generator", "").strip()
         solution = self.get_argument("solution", "").strip()
 
@@ -168,6 +215,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 input_generator,
                 solution,
                 num_examples,
+                language,
             )
 
             if run_result["ok"]:
@@ -192,6 +240,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.r_params["prompt"] = prompt
             self.r_params["task_name"] = task_name
             self.r_params["title"] = title
+            self.r_params["language"] = language
             self.r_params["generator_preview"] = generator_preview
             self.r_params["solution_preview"] = solution_preview
             self.r_params["generator_error"] = generator_error
@@ -201,7 +250,9 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 "tests": [],
                 "input_generator": input_generator,
                 "solution": solution,
-                "meta": {},
+                "meta": {
+                    "language": language,
+                },
                 "raw": None,
                 "show_outputs": False,
                 "can_create_task": bool(input_generator or solution),
@@ -287,8 +338,13 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.redirect(self.url("tasks", "generate"))
             return
 
+        generation_prompt = _build_generation_prompt(prompt, language)
+
         try:
-            result = cms_ai.generate_from_prompt(prompt, mode="generator_and_solution")
+            result = cms_ai.generate_from_prompt(
+                generation_prompt,
+                mode="generator_and_solution",
+            )
         except cms_ai.AIError as error:
             self.service.add_notification(
                 make_datetime(),
@@ -302,6 +358,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params["prompt"] = prompt
         self.r_params["task_name"] = task_name
         self.r_params["title"] = title
+        self.r_params["language"] = language
         self.r_params["generator_preview"] = ""
         self.r_params["generator_error"] = ""
         self.r_params["solution_preview"] = ""

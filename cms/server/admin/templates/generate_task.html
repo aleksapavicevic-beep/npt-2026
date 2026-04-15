@@ -21,6 +21,9 @@
         Optionally enter a <strong>Task title</strong>. If left empty, the internal name will be used.
       </li>
       <li>
+        Choose the <strong>programming language</strong> for the generated input generator and solution.
+      </li>
+      <li>
         In the large text area, describe the problem clearly. You can describe tasks with integers, arrays,
         matrices, strings, characters, or mixed input formats.
       </li>
@@ -61,6 +64,16 @@
   </div>
 
   <div class="form_group">
+    <label for="language">Programming language</label>
+    <select id="language" name="language" style="width: 220px;">
+      <option value="c" {% if language|default('c') == 'c' %}selected{% endif %}>C</option>
+      <option value="cpp" {% if language == 'cpp' %}selected{% endif %}>C++</option>
+      <option value="python" {% if language == 'python' %}selected{% endif %}>Python</option>
+      <option value="java" {% if language == 'java' %}selected{% endif %}>Java</option>
+    </select>
+  </div>
+
+  <div class="form_group">
     <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem, example: Check if a number is even">{{ prompt|default('') }}</textarea>
   </div>
 
@@ -93,6 +106,7 @@
 
       <input type="hidden" name="task_name" value="{{ task_name }}" />
       <input type="hidden" name="title" value="{{ title }}" />
+      <input type="hidden" name="language" value="{{ language|default('c') }}" />
       <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
 
       {% if ai_result.input_generator %}
