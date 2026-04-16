@@ -25,6 +25,7 @@
 
 """Task-related handlers for AWS."""
 
+import json
 import logging
 import re
 import traceback
@@ -129,39 +130,167 @@ def _extract_possible_constraints_hint(prompt):
     )
 
 
-def _build_generation_prompt(prompt, language):
+def _build_generation_context(prompt, language):
     language_name = _language_label(language)
     constraints_hint = _extract_possible_constraints_hint(prompt)
 
-    extra_hint = ""
-    if constraints_hint:
-        extra_hint = "\n\n" + constraints_hint + "\n"
+    parts = [
+        f"Preferred implementation language: {language_name}.",
+    ]
 
-    return (
-        "Generate both the input generator and the reference solution in %s.\n"
-        "Use %s for all generated code unless explicitly stated otherwise in the task description.\n\n"
-        "Important requirements for the input generator:\n"
-        "1. It must strictly follow the input format from the task statement.\n"
-        "2. It must respect all stated and implied constraints.\n"
-        "3. It must not invent unrelated lines, values, sections, or tokens.\n"
-        "4. It must generate valid and realistic examples, not nonsense data.\n"
-        "5. If constraints are missing, infer conservative reasonable limits from the statement and keep inputs modest.\n"
-        "6. Prefer natural and meaningful values whenever possible.\n"
-        "7. If the task has a natural notion of positive vs negative examples, generate a healthy mix of both kinds.\n"
-        "8. Include edge cases in the generator output distribution, not just typical random cases.\n"
-        "9. Edge cases may include minimum size, maximum reasonable size, repeated characters, repeated values, sorted data, reverse-sorted data, all-equal values, single-element cases, empty-like boundary representations if valid, and specially structured tricky cases.\n"
-        "10. If the task is about words or strings, prefer readable lowercase words or simple structured strings when possible instead of meaningless random character noise, unless the statement explicitly requires arbitrary strings.\n"
-        "11. If the task is about checking a property, generate both cases where the property holds and cases where it does not hold.\n"
-        "12. If the task is about palindromes, balance, validity, membership, ordering, equality, uniqueness, or feasibility, ensure the generator can produce both satisfying and non-satisfying examples.\n"
-        "13. Do not generate absurdly large integers, giant arrays, or very long strings unless the statement clearly requires them.\n"
-        "14. For strings, use only the alphabet and structure implied by the statement.\n"
-        "15. For arrays, matrices, trees, or graphs, generate structures that match the exact required layout.\n"
-        "16. The generator must be deterministic for a given seed, but different seeds should usually produce different valid inputs.\n"
-        "17. The generator should have variety across seeds: some seeds should produce ordinary cases, some should produce edge cases, and some should produce tricky counterexamples.\n"
-        "%s\n"
-        "Problem description:\n"
-        "%s"
-    ) % (language_name, language_name, extra_hint, prompt)
+    if constraints_hint:
+        parts.append(constraints_hint)
+
+    parts.extend(
+        [
+            "Problem description:",
+            prompt,
+        ]
+    )
+    return "\n\n".join(parts)
+
+
+def _build_solution_generation_prompt(prompt, language):
+    return "\n\n".join(
+        [
+            _build_generation_context(prompt, language),
+            "Task: Write the complete reference solution for this programming problem.",
+            "Requirements:",
+            "- Return only the complete source file.",
+            "- The program must be correct and compilable.",
+            "- Prefer a clear, straightforward, beginner-friendly implementation.",
+        ]
+    )
+
+
+def _build_input_generator_prompt(prompt, language, solution):
+    return "\n\n".join(
+        [
+            _build_generation_context(prompt, language),
+            "Reference solution for alignment:",
+            solution,
+            "Task: Write a complete input generator for this problem.",
+            "Requirements:",
+            "- Return only the complete source file.",
+            "- Output exactly one valid test case per run.",
+            "- Strictly follow the problem input format and constraints.",
+            "- Different seeds should usually produce different valid inputs.",
+            "- Read the seed from argv[1] if available; otherwise from environment variable CMS_GENERATION_SEED if available; otherwise fall back to current time.",
+            "- Generate varied but realistic valid inputs, including edge cases across different seeds.",
+            "- If constraints are missing or ambiguous, prefer conservative, preview-safe limits.",
+            "- Ensure the provided reference solution can process generated inputs quickly and print the result comfortably during preview.",
+            "- Avoid pathological inputs that would cause enormous integers, extremely long outputs, excessive memory usage, excessive runtime, or recursion-depth problems unless the statement explicitly requires them.",
+            "- For tasks involving Fibonacci, factorials, exponentiation, combinatorics, counting DP, or any sequence whose values grow very quickly, keep generated parameters small unless explicit constraints justify larger values.",
+        ]
+    )
+
+
+def _build_input_generator_repair_prompt(
+    prompt,
+    language,
+    solution,
+    previous_generator,
+    failure_output,
+):
+    return "\n\n".join(
+        [
+            _build_generation_context(prompt, language),
+            "Reference solution for alignment:",
+            solution,
+            "Previous generator that needs revision:",
+            previous_generator,
+            "Observed preview failure:",
+            failure_output or "The generator did not consistently produce preview-safe valid test cases.",
+            "Task: Rewrite the entire input generator so it keeps the same input format but produces varied, valid, preview-safe cases.",
+            "Requirements:",
+            "- Return only the complete source file.",
+            "- Output exactly one valid test case per run.",
+            "- Preserve the required input format.",
+            "- Keep edge cases and variation, but tighten ranges or structure when needed so the reference solution runs comfortably during preview.",
+            "- If the task has fast-growing values or outputs, prefer small conservative parameters unless the statement explicitly requires large ones.",
+            "- Read the seed from argv[1] if available; otherwise from environment variable CMS_GENERATION_SEED if available; otherwise fall back to current time.",
+            "- Make different seeds usually produce different valid inputs.",
+        ]
+    )
+
+
+def _preview_failure_looks_generator_related(run_result):
+    failed_part = run_result.get("failed_part", "")
+    stage = run_result.get("stage", "")
+    output = (run_result.get("output", "") or "").lower()
+
+    if failed_part == "generator":
+        return True
+
+    if failed_part == "solution" and stage == "run":
+        markers = (
+            "timed out",
+            "exceeds the limit",
+            "int string conversion",
+            "maximum recursion depth exceeded",
+            "memoryerror",
+            "out of memory",
+            "overflowerror",
+        )
+        return any(marker in output for marker in markers)
+
+    return False
+
+
+def _read_preview_rows_from_request(handler):
+    inputs = handler.get_arguments("preview_input")
+    outputs = handler.get_arguments("preview_output")
+    seeds = handler.get_arguments("preview_seed")
+
+    rows = []
+    rows_count = max(len(inputs), len(outputs), len(seeds))
+    for index in range(rows_count):
+        input_text = inputs[index] if index < len(inputs) else ""
+        output_text = outputs[index] if index < len(outputs) else ""
+        seed = seeds[index] if index < len(seeds) else ""
+
+        if not input_text and not output_text:
+            continue
+
+        rows.append(
+            {
+                "input": input_text,
+                "output": output_text,
+                "seed": seed,
+            }
+        )
+
+    return rows
+
+
+def _store_generated_testcases(handler, task, dataset, preview_rows):
+    saved_count = 0
+    for index, row in enumerate(preview_rows, start=1):
+        input_text = row.get("input", "")
+        output_text = row.get("output", "")
+        if input_text == "" and output_text == "":
+            continue
+
+        input_digest = handler.service.file_cacher.put_file_content(
+            input_text.encode("utf-8"),
+            "Generated testcase input %d for task %s" % (index, task.name),
+        )
+        output_digest = handler.service.file_cacher.put_file_content(
+            output_text.encode("utf-8"),
+            "Generated testcase output %d for task %s" % (index, task.name),
+        )
+        handler.sql_session.add(
+            Testcase(
+                codename="generated_%03d" % index,
+                public=False,
+                input=input_digest,
+                output=output_digest,
+                dataset=dataset,
+            )
+        )
+        saved_count += 1
+
+    return saved_count
 
 
 class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
@@ -238,6 +367,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         language = _normalize_generation_language(self.get_argument("language", "c"))
         input_generator = self.get_argument("input_generator", "").strip()
         solution = self.get_argument("solution", "").strip()
+        preview_rows_from_request = _read_preview_rows_from_request(self)
 
         try:
             num_examples = int(self.get_argument("num_examples", "3"))
@@ -363,6 +493,45 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.redirect(self.url("tasks", "generate"))
                 return
 
+            preview_rows = preview_rows_from_request
+            if not preview_rows and input_generator and solution:
+                run_result = run_generator_and_solution_multiple(
+                    input_generator,
+                    solution,
+                    num_examples,
+                    language,
+                )
+                preview_rows = run_result.get("preview_rows", [])
+                if not run_result["ok"] and len(preview_rows) == 0:
+                    self.service.add_notification(
+                        make_datetime(),
+                        "Generated testcase creation failed",
+                        run_result.get("output", "Could not generate preview testcases."),
+                    )
+                    self.r_params = self.render_params()
+                    self.r_params["prompt"] = prompt
+                    self.r_params["task_name"] = task_name
+                    self.r_params["title"] = title
+                    self.r_params["language"] = language
+                    self.r_params["generator_preview"] = ""
+                    self.r_params["solution_preview"] = ""
+                    self.r_params["generator_error"] = run_result.get("output", "")
+                    self.r_params["preview_rows"] = preview_rows
+                    self.r_params["num_examples"] = num_examples
+                    self.r_params["ai_result"] = {
+                        "tests": [],
+                        "input_generator": input_generator,
+                        "solution": solution,
+                        "meta": {
+                            "language": language,
+                        },
+                        "raw": None,
+                        "show_outputs": False,
+                        "can_create_task": True,
+                    }
+                    self.render("generate_task.html", **self.r_params)
+                    return
+
             task = Task(name=task_name, title=title)
             task.submission_format = ["%s.%%l" % task_name]
             self.sql_session.add(task)
@@ -411,20 +580,39 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 )
                 self.sql_session.add(solution_attachment)
 
+            saved_testcases = _store_generated_testcases(
+                self,
+                task,
+                dataset,
+                preview_rows,
+            )
+
             if self.try_commit():
                 self.service.proxy_service.reinitialize()
+                if saved_testcases < num_examples:
+                    self.service.add_notification(
+                        make_datetime(),
+                        "Task created with partial generated testcases",
+                        "Saved %d generated testcase(s)." % saved_testcases,
+                    )
                 self.redirect(self.url("task", task.id))
                 return
 
             self.redirect(self.url("tasks", "generate"))
             return
 
-        generation_prompt = _build_generation_prompt(prompt, language)
-
         try:
-            result = cms_ai.generate_from_prompt(
-                generation_prompt,
-                mode="generator_and_solution",
+            solution_result = cms_ai.generate_code_from_prompt(
+                _build_solution_generation_prompt(prompt, language),
+                "solution",
+            )
+            generator_result = cms_ai.generate_code_from_prompt(
+                _build_input_generator_prompt(
+                    prompt,
+                    language,
+                    solution_result.get("solution", ""),
+                ),
+                "input_generator",
             )
         except cms_ai.AIError as error:
             self.service.add_notification(
@@ -434,6 +622,49 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             )
             self.redirect(self.url("tasks", "generate"))
             return
+
+        solution_code = solution_result.get("solution", "")
+        generator_code = generator_result.get("input_generator", "")
+
+        for _ in range(2):
+            if not solution_code or not generator_code:
+                break
+
+            preview_check = run_generator_and_solution_multiple(
+                generator_code,
+                solution_code,
+                1,
+                language,
+            )
+            if preview_check["ok"]:
+                break
+
+            if not _preview_failure_looks_generator_related(preview_check):
+                break
+
+            try:
+                repaired_generator_result = cms_ai.generate_code_from_prompt(
+                    _build_input_generator_repair_prompt(
+                        prompt,
+                        language,
+                        solution_code,
+                        generator_code,
+                        preview_check.get("output", ""),
+                    ),
+                    "input_generator",
+                )
+            except cms_ai.AIError:
+                break
+
+            repaired_generator_code = repaired_generator_result.get("input_generator", "")
+            if not repaired_generator_code.strip():
+                break
+
+            if repaired_generator_code.strip() == generator_code.strip():
+                break
+
+            generator_result = repaired_generator_result
+            generator_code = repaired_generator_code
 
         self.r_params = self.render_params()
         self.r_params["prompt"] = prompt
@@ -447,10 +678,17 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params["num_examples"] = num_examples
         self.r_params["ai_result"] = {
             "tests": [],
-            "input_generator": result.get("input_generator", ""),
-            "solution": result.get("solution", ""),
-            "meta": result.get("meta", {}),
-            "raw": result,
+            "input_generator": generator_code,
+            "solution": solution_code,
+            "meta": solution_result.get("meta", {}) or generator_result.get("meta", {}),
+            "raw": json.dumps(
+                {
+                    "solution_meta": solution_result.get("meta", {}),
+                    "generator_meta": generator_result.get("meta", {}),
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
             "show_outputs": False,
             "can_create_task": True,
         }

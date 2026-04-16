@@ -11,13 +11,19 @@ from typing import Dict, List
 
 COMPILE_TIMEOUT = 10
 RUN_TIMEOUT = 2
-MAX_UNIQUE_GENERATION_ATTEMPTS = 10
+MAX_UNIQUE_GENERATION_ATTEMPTS = 20
+TIME_BASED_GENERATOR_BACKOFF_SECONDS = 1.1
 
 MAX_GENERATED_INPUT_CHARS = 20000
 MAX_GENERATED_INPUT_LINES = 500
 MAX_GENERATED_LINE_CHARS = 1000
 MAX_TOKEN_CHARS = 256
 MAX_ABS_INTEGER = 10**9
+MAX_GENERATED_OUTPUT_CHARS = 20000
+MAX_GENERATED_OUTPUT_LINES = 500
+MAX_PREVIEW_SCALAR_TOKENS = 4
+MAX_PREVIEW_SINGLE_SCALAR = 20000
+MAX_PREVIEW_FEW_SCALARS = 100000
 
 
 LANGUAGE_CONFIG = {
@@ -106,6 +112,36 @@ def _extract_java_class_name(source_code: str) -> str:
 
 def _make_generation_seed() -> str:
     return f"{time.time_ns()}-{secrets.token_hex(8)}"
+
+
+def _generator_likely_uses_external_seed(source_code: str, language: str) -> bool:
+    normalized_language = _normalize_language(language)
+    markers = {
+        "c": ("argv[1]", "CMS_GENERATION_SEED", "getenv(", "strtoul("),
+        "cpp": ("argv[1]", "CMS_GENERATION_SEED", "getenv(", "strtoul("),
+        "python": ("sys.argv", "CMS_GENERATION_SEED", "os.environ", "os.getenv"),
+        "java": ("args[", "CMS_GENERATION_SEED", "System.getenv"),
+    }
+
+    for marker in markers.get(normalized_language, ()):
+        if marker in source_code:
+            return True
+    return False
+
+
+def _generator_uses_wall_clock(source_code: str, language: str) -> bool:
+    normalized_language = _normalize_language(language)
+    markers = {
+        "c": ("time(", "clock_gettime(", "gettimeofday("),
+        "cpp": ("time(", "chrono::", "system_clock"),
+        "python": ("time.time(", "datetime.now(", "time_ns("),
+        "java": ("System.currentTimeMillis", "System.nanoTime", "Instant.now"),
+    }
+
+    for marker in markers.get(normalized_language, ()):
+        if marker in source_code:
+            return True
+    return False
 
 
 def _is_printable_input_char(ch: str) -> bool:
@@ -202,11 +238,97 @@ def _validate_generated_input(input_text: str) -> Dict[str, str]:
                     ),
                 }
 
+    if _generated_input_looks_preview_heavy(input_text):
+        return {
+            "ok": False,
+            "stage": "sanity",
+            "output": (
+                "Generated input uses scalar values that are too large for a "
+                "reliable preview run. Tighten the generator constraints or "
+                "emit smaller seed-driven cases."
+            ),
+        }
+
     return {
         "ok": True,
         "stage": "done",
         "output": "",
     }
+
+
+def _validate_generated_output(output_text: str) -> Dict[str, str]:
+    if len(output_text) > MAX_GENERATED_OUTPUT_CHARS:
+        return {
+            "ok": False,
+            "stage": "sanity",
+            "output": (
+                f"Generated output is too large "
+                f"({len(output_text)} chars > {MAX_GENERATED_OUTPUT_CHARS})."
+            ),
+        }
+
+    lines = output_text.splitlines()
+    if len(lines) > MAX_GENERATED_OUTPUT_LINES:
+        return {
+            "ok": False,
+            "stage": "sanity",
+            "output": (
+                f"Generated output has too many lines "
+                f"({len(lines)} > {MAX_GENERATED_OUTPUT_LINES})."
+            ),
+        }
+
+    return {
+        "ok": True,
+        "stage": "done",
+        "output": "",
+    }
+
+
+def _generated_input_looks_preview_heavy(input_text: str) -> bool:
+    tokens = input_text.split()
+    if not tokens or len(tokens) > MAX_PREVIEW_SCALAR_TOKENS:
+        return False
+
+    integer_values = []
+    for token in tokens:
+        if not re.fullmatch(r"[+-]?\d+", token):
+            return False
+        try:
+            integer_values.append(abs(int(token)))
+        except Exception:
+            return False
+
+    if not integer_values:
+        return False
+
+    max_value = max(integer_values)
+    if len(integer_values) == 1 and max_value > MAX_PREVIEW_SINGLE_SCALAR:
+        return True
+
+    if max_value > MAX_PREVIEW_FEW_SCALARS:
+        return True
+
+    return False
+
+
+def _solution_failure_looks_retryable(error_output: str, generated_input: str) -> bool:
+    normalized = error_output.lower()
+    retryable_markers = (
+        "exceeds the limit",
+        "int string conversion",
+        "maximum recursion depth exceeded",
+        "memoryerror",
+        "out of memory",
+        "overflowerror",
+    )
+    if any(marker in normalized for marker in retryable_markers):
+        return True
+
+    if "timed out" in normalized and _generated_input_looks_preview_heavy(generated_input):
+        return True
+
+    return False
 
 
 def _run_subprocess(
@@ -393,6 +515,23 @@ def run_generator_and_solution(
     solution_result = _compile_and_run_code(solution_code, language, generated_input)
 
     if not solution_result["ok"]:
+        if _solution_failure_looks_retryable(
+            solution_result["output"],
+            generated_input,
+        ):
+            return {
+                "ok": False,
+                "failed_part": "generator",
+                "stage": "sanity",
+                "output": (
+                    "Generated input appears impractical for the reference "
+                    "solution or preview environment. "
+                    + solution_result["output"]
+                ),
+                "generated_input": generated_input,
+                "generated_output": "",
+                "seed": seed,
+            }
         return {
             "ok": False,
             "failed_part": "solution",
@@ -400,6 +539,18 @@ def run_generator_and_solution(
             "output": solution_result["output"],
             "generated_input": generated_input,
             "generated_output": "",
+            "seed": seed,
+        }
+
+    output_validation_result = _validate_generated_output(solution_result["output"])
+    if not output_validation_result["ok"]:
+        return {
+            "ok": False,
+            "failed_part": "generator",
+            "stage": output_validation_result["stage"],
+            "output": output_validation_result["output"],
+            "generated_input": generated_input,
+            "generated_output": solution_result["output"],
             "seed": seed,
         }
 
@@ -423,11 +574,18 @@ def run_generator_and_solution_multiple(
     preview_rows: List[Dict[str, str]] = []
     seen_inputs = set()
     last_error = ""
+    time_seed_fallback = (
+        _generator_uses_wall_clock(generator_code, language)
+        and not _generator_likely_uses_external_seed(generator_code, language)
+    )
 
     for _ in range(num_examples):
         accepted = False
 
         for _attempt in range(MAX_UNIQUE_GENERATION_ATTEMPTS):
+            if time_seed_fallback and _attempt > 0:
+                time.sleep(TIME_BASED_GENERATOR_BACKOFF_SECONDS)
+
             seed = _make_generation_seed()
             run_result = run_generator_and_solution(
                 generator_code,
@@ -460,6 +618,7 @@ def run_generator_and_solution_multiple(
                 {
                     "input": generated_input,
                     "output": run_result.get("generated_output", ""),
+                    "seed": seed,
                 }
             )
             accepted = True

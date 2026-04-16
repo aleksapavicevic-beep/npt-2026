@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from typing import Any, Dict, List
 
 import requests
@@ -42,6 +43,127 @@ logger = logging.getLogger(__name__)
 
 class AIError(Exception):
     """Raised when the AI service cannot complete the request."""
+
+
+def _provider_selected(configured_provider: str | None, expected: str) -> bool:
+    """Return whether a provider was explicitly selected."""
+
+    if configured_provider is None:
+        return False
+    normalized = configured_provider.strip().lower()
+    aliases = {
+        "openai": {"openai"},
+        "huggingface": {"huggingface", "hugging_face", "hf"},
+    }
+    return normalized in aliases[expected]
+
+
+def _extract_json_object(text: str) -> Dict[str, Any]:
+    """Parse a JSON object from a model response."""
+
+    stripped = text.strip()
+    candidates = [stripped]
+
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 3:
+            candidates.append("\n".join(lines[1:-1]).strip())
+
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        candidates.append(stripped[start : end + 1])
+
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        try:
+            result = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(result, dict):
+            return result
+
+    raise AIError("Model response did not contain a valid JSON object")
+
+
+def _extract_code_content(text: str) -> str:
+    """Extract source code from a model response."""
+
+    stripped = text.strip()
+    if not stripped:
+        raise AIError("Model response did not contain any code.")
+
+    code_fence_matches = re.findall(r"```[^\n]*\n([\s\S]*?)```", stripped)
+    for candidate in code_fence_matches:
+        code = candidate.strip()
+        if code:
+            return code + ("\n" if not code.endswith("\n") else "")
+
+    lines = stripped.splitlines()
+    code_markers = (
+        "#include",
+        "import ",
+        "from ",
+        "def ",
+        "class ",
+        "public class ",
+        "public static void main",
+        "int main",
+        "using namespace",
+        "package ",
+    )
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith(code_markers):
+            code = "\n".join(lines[index:]).strip()
+            if code:
+                return code + ("\n" if not code.endswith("\n") else "")
+
+    if stripped:
+        return stripped + ("\n" if not stripped.endswith("\n") else "")
+
+    raise AIError("Model response did not contain any code.")
+
+
+def _raise_for_status(resp: requests.Response, provider: str) -> None:
+    """Raise AIError with a more actionable message on provider failures."""
+
+    try:
+        resp.raise_for_status()
+    except requests.HTTPError as exc:
+        details = None
+        try:
+            data = resp.json()
+            if isinstance(data, dict):
+                error = data.get("error")
+                if isinstance(error, dict):
+                    details = error.get("message") or error.get("type")
+                elif error:
+                    details = str(error)
+        except ValueError:
+            pass
+
+        if details is None:
+            details = resp.text.strip()
+        if details:
+            details = details[:300]
+            raise AIError(
+                f"{provider} request failed ({resp.status_code}): {details}"
+            ) from exc
+        raise AIError(f"{provider} request failed ({resp.status_code})") from exc
+
+
+def _should_retry_without_json_mode(error: AIError) -> bool:
+    message = str(error).lower()
+    retry_markers = (
+        "failed to validate json",
+        "failed_generation",
+        "response_format",
+        "json schema",
+    )
+    return any(marker in message for marker in retry_markers)
 
 
 class LLMClient:
@@ -91,6 +213,9 @@ class LLMClient:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         return headers
+
+    def _supports_native_json_mode(self, provider: str | None = None) -> bool:
+        return (provider or self._detect_provider()) in {"openai", "huggingface"}
 
     def send_message(self, role: str, content: str, model: str | None = None, **extra_payload) -> Dict[str, Any]:
         return self.send_messages(
@@ -153,9 +278,11 @@ class LLMClient:
                 json=payload,
                 timeout=self.timeout,
             )
-            response.raise_for_status()
+            _raise_for_status(response, "Custom AI endpoint")
             return response.json()
         except Exception as exc:
+            if isinstance(exc, AIError):
+                raise
             logger.exception("Failed to contact configured AI endpoint")
             raise AIError("AI endpoint request failed") from exc
 
@@ -174,6 +301,8 @@ class LLMClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if "response_format" not in extra_payload and self._supports_native_json_mode("openai"):
+            payload["response_format"] = {"type": "json_object"}
         payload.update(extra_payload)
 
         try:
@@ -183,9 +312,11 @@ class LLMClient:
                 json=payload,
                 timeout=self.timeout,
             )
-            response.raise_for_status()
+            _raise_for_status(response, "OpenAI")
             return response.json()
         except Exception as exc:
+            if isinstance(exc, AIError):
+                raise
             logger.exception("Failed to contact OpenAI")
             raise AIError("OpenAI request failed") from exc
 
@@ -204,6 +335,12 @@ class LLMClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        auto_json_mode = (
+            "response_format" not in extra_payload
+            and self._supports_native_json_mode("huggingface")
+        )
+        if auto_json_mode:
+            payload["response_format"] = {"type": "json_object"}
         payload.update(extra_payload)
 
         try:
@@ -213,9 +350,31 @@ class LLMClient:
                 json=payload,
                 timeout=self.timeout,
             )
-            response.raise_for_status()
+            _raise_for_status(response, "HuggingFace")
             return response.json()
         except Exception as exc:
+            if isinstance(exc, AIError) and auto_json_mode and _should_retry_without_json_mode(exc):
+                logger.warning(
+                    "HuggingFace rejected native JSON mode; retrying without response_format."
+                )
+                retry_payload = dict(payload)
+                retry_payload.pop("response_format", None)
+                try:
+                    response = requests.post(
+                        self.HUGGINGFACE_URL,
+                        headers=self._build_headers(self._huggingface_key()),
+                        json=retry_payload,
+                        timeout=self.timeout,
+                    )
+                    _raise_for_status(response, "HuggingFace")
+                    return response.json()
+                except Exception as retry_exc:
+                    if isinstance(retry_exc, AIError):
+                        raise
+                    logger.exception("Failed to contact HuggingFace Inference Providers endpoint")
+                    raise AIError("HuggingFace request failed") from retry_exc
+            if isinstance(exc, AIError):
+                raise
             logger.exception("Failed to contact HuggingFace Inference Providers endpoint")
             raise AIError("HuggingFace request failed") from exc
 
@@ -225,22 +384,60 @@ class LLMClient:
 
         if "choices" in response_json and response_json["choices"]:
             message = response_json["choices"][0].get("message", {})
-            return message.get("content", "")
+            content = message.get("content", "")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                text_parts = []
+                for part in content:
+                    if isinstance(part, str):
+                        text_parts.append(part)
+                    elif isinstance(part, dict):
+                        text = part.get("text")
+                        if isinstance(text, str):
+                            text_parts.append(text)
+                if text_parts:
+                    return "".join(text_parts)
+                return ""
 
         raise AIError("LLM response does not contain message content.")
 
     def parse_json_content(self, content: str) -> Dict[str, Any]:
         try:
-            return json.loads(content)
-        except Exception:
-            start = content.find("{")
-            end = content.rfind("}")
-            if start != -1 and end != -1 and end > start:
-                try:
-                    return json.loads(content[start:end + 1])
-                except Exception as exc:
-                    raise AIError("Invalid JSON in AI response") from exc
-            raise AIError("Invalid JSON in AI response")
+            return _extract_json_object(content)
+        except AIError:
+            logger.warning("AI returned non-JSON content: %s", content[:500])
+            raise
+
+    def repair_json_content(self, content: str, mode: str) -> Dict[str, Any]:
+        provider = self._detect_provider()
+        if provider not in {"openai", "huggingface"}:
+            raise AIError("JSON repair is not supported for the active provider.")
+
+        response_json = self.send_messages(
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Convert the user-provided text into exactly one valid JSON object and nothing else. "
+                        "Do not add explanations, markdown, or code fences. "
+                        "Preserve code content when present. "
+                        f"Target shape: {_json_requirements_for_mode(mode)}"
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "Rewrite this content as strictly valid JSON only:\n\n"
+                        f"{content}"
+                    ),
+                },
+            ],
+            temperature=0.0,
+            max_tokens=1800,
+        )
+        repaired_content = self.extract_content(response_json)
+        return _extract_json_object(repaired_content)
 
     def add_provider_metadata(self, result: Dict[str, Any], model: str | None = None) -> Dict[str, Any]:
         provider = self._detect_provider()
@@ -456,6 +653,103 @@ def _build_completion_prompt(prompt: str, inputs: List[str]) -> str:
     return "\n".join(lines)
 
 
+def _validate_generation_result(result: Dict[str, Any], mode: str) -> Dict[str, Any]:
+    if not isinstance(result, dict):
+        raise AIError("Invalid response from AI endpoint")
+
+    if mode == "tests_only":
+        tests = result.get("tests")
+        if not isinstance(tests, list) or len(tests) == 0:
+            raise AIError("AI response did not contain any generated tests.")
+        for test in tests:
+            if not isinstance(test, dict) or not isinstance(test.get("input"), str):
+                raise AIError("AI response contained an invalid generated test.")
+        return result
+
+    if mode == "solution_only":
+        if not isinstance(result.get("solution"), str) or not result["solution"].strip():
+            raise AIError("AI response did not contain a valid solution.")
+        return result
+
+    if mode == "generator_and_solution":
+        if not isinstance(result.get("input_generator"), str) or not result["input_generator"].strip():
+            raise AIError("AI response did not contain a valid input generator.")
+        if not isinstance(result.get("solution"), str) or not result["solution"].strip():
+            raise AIError("AI response did not contain a valid solution.")
+        return result
+
+    tests = result.get("tests")
+    if not isinstance(tests, list) or len(tests) == 0:
+        raise AIError("AI response did not contain any generated tests.")
+    if not isinstance(result.get("solution"), str) or not result["solution"].strip():
+        raise AIError("AI response did not contain a valid solution.")
+    return result
+
+
+def _json_requirements_for_mode(mode: str) -> str:
+    if mode == "tests_only":
+        return (
+            'A JSON object with key "tests" as a non-empty array of objects, '
+            'where every object has string key "input". '
+            'Optional key "meta" may be included.'
+        )
+    if mode == "solution_only":
+        return (
+            'A JSON object with key "solution" as a non-empty string. '
+            'Optional key "meta" may be included.'
+        )
+    if mode == "generator_and_solution":
+        return (
+            'A JSON object with keys "input_generator" and "solution" as '
+            'non-empty strings. Optional key "meta" may be included.'
+        )
+    return (
+        'A JSON object with key "tests" as a non-empty array of objects with '
+        'string keys "input" and "output", and key "solution" as a non-empty '
+        'string. Optional key "meta" may be included.'
+    )
+
+
+def _code_field_name(kind: str) -> str:
+    if kind == "solution":
+        return "solution"
+    if kind == "input_generator":
+        return "input_generator"
+    raise AIError(f"Unsupported code generation kind: {kind}")
+
+
+def _build_code_system_prompt(kind: str) -> str:
+    if kind == "solution":
+        artifact = "the complete reference solution source file"
+    elif kind == "input_generator":
+        artifact = "the complete input generator source file"
+    else:
+        raise AIError(f"Unsupported code generation kind: {kind}")
+
+    return (
+        f"Return only {artifact} and no other text. "
+        "Do not return JSON. "
+        "Do not add markdown fences. "
+        "Do not add explanations before or after the code. "
+        "Return exactly one complete source file."
+    )
+
+
+def _parse_or_repair_json_content(
+    client: LLMClient, content: str, mode: str
+) -> Dict[str, Any]:
+    try:
+        return client.parse_json_content(content)
+    except AIError as original_error:
+        provider = client._detect_provider()
+        if provider in {"openai", "huggingface"}:
+            try:
+                return client.repair_json_content(content, mode)
+            except AIError:
+                raise original_error
+        raise
+
+
 def generate_outputs_and_solution_from_inputs(prompt: str, inputs: List[str]) -> Dict[str, Any]:
     if not inputs:
         raise AIError("No existing inputs were provided.")
@@ -492,7 +786,9 @@ def generate_outputs_and_solution_from_inputs(prompt: str, inputs: List[str]) ->
             prompt=prompt,
         )
         if isinstance(result, dict):
-            return client.add_provider_metadata(result)
+            return client.add_provider_metadata(
+                _validate_generation_result(result, "full")
+            )
         raise AIError("Invalid response from AI endpoint")
 
     response_json = client.send_messages(
@@ -502,8 +798,57 @@ def generate_outputs_and_solution_from_inputs(prompt: str, inputs: List[str]) ->
         ]
     )
     content = client.extract_content(response_json)
-    result = client.parse_json_content(content)
-    return client.add_provider_metadata(result)
+    result = _parse_or_repair_json_content(client, content, "full")
+    return client.add_provider_metadata(
+        _validate_generation_result(result, "full")
+    )
+
+
+def generate_code_from_prompt(prompt: str, kind: str) -> Dict[str, Any]:
+    """Generate a single code artifact from a natural-language prompt."""
+
+    field_name = _code_field_name(kind)
+    client = LLMClient()
+
+    if not client.is_enabled():
+        stub = _stub_response("generator_and_solution")
+        return {
+            field_name: stub[field_name],
+            "meta": stub.get("meta", {}),
+        }
+
+    provider = client._detect_provider()
+
+    if provider == "custom":
+        result = client.send_messages(
+            messages=[
+                {"role": "user", "content": prompt},
+            ],
+            mode=kind,
+            prompt=prompt,
+        )
+        if isinstance(result, dict):
+            code = result.get(field_name)
+            if isinstance(code, str) and code.strip():
+                return client.add_provider_metadata({field_name: code})
+            content = result.get("content")
+            if isinstance(content, str) and content.strip():
+                return client.add_provider_metadata(
+                    {field_name: _extract_code_content(content)}
+                )
+        raise AIError("Invalid response from AI endpoint")
+
+    response_json = client.send_messages(
+        messages=[
+            {"role": "system", "content": _build_code_system_prompt(kind)},
+            {"role": "user", "content": prompt},
+        ],
+        temperature=0.1,
+        max_tokens=2200,
+    )
+    content = client.extract_content(response_json)
+    code = _extract_code_content(content)
+    return client.add_provider_metadata({field_name: code})
 
 
 def generate_from_prompt(prompt: str, mode: str = "full") -> Dict[str, Any]:
@@ -526,7 +871,9 @@ def generate_from_prompt(prompt: str, mode: str = "full") -> Dict[str, Any]:
             prompt=prompt,
         )
         if isinstance(result, dict):
-            return client.add_provider_metadata(result)
+            return client.add_provider_metadata(
+                _validate_generation_result(result, mode)
+            )
         raise AIError("Invalid response from AI endpoint")
 
     response_json = client.send_messages(
@@ -536,5 +883,7 @@ def generate_from_prompt(prompt: str, mode: str = "full") -> Dict[str, Any]:
         ]
     )
     content = client.extract_content(response_json)
-    result = client.parse_json_content(content)
-    return client.add_provider_metadata(result)
+    result = _parse_or_repair_json_content(client, content, mode)
+    return client.add_provider_metadata(
+        _validate_generation_result(result, mode)
+    )

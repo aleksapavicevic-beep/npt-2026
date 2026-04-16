@@ -139,6 +139,11 @@
 
       {% if preview_rows %}
         <h3>Generated examples preview</h3>
+        {% for row in preview_rows %}
+          <textarea name="preview_input" hidden>{{ row.input }}</textarea>
+          <textarea name="preview_output" hidden>{{ row.output }}</textarea>
+          <input type="hidden" name="preview_seed" value="{{ row.get('seed', '') }}" />
+        {% endfor %}
         <table class="bordered">
           <thead>
             <tr>

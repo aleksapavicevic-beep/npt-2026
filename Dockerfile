@@ -44,6 +44,17 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get install -y "${PACKAGES[@]}"
 EOF
 
+# Create cmsuser user with sudo privileges
+RUN <<EOF
+#!/bin/bash -ex
+    # Need to set user ID manually: otherwise it'd be 1000 on debian
+    # and 1001 on ubuntu.
+    useradd -ms /bin/bash -u 1001 cmsuser
+    usermod -aG sudo cmsuser
+    # Disable sudo password
+    echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
+EOF
+
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked <<EOF
 #!/bin/bash -ex
@@ -59,17 +70,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     sed -i 's@^cg_root .*@cg_root = /sys/fs/cgroup@' /etc/isolate
 EOF
 
-# Create cmsuser user with sudo privileges and access to isolate
-RUN <<EOF
-#!/bin/bash -ex
-    # Need to set user ID manually: otherwise it'd be 1000 on debian
-    # and 1001 on ubuntu.
-    useradd -ms /bin/bash -u 1101 cmsuser
-    usermod -aG sudo cmsuser
-    usermod -aG isolate cmsuser
-    # Disable sudo password
-    echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
-EOF
+# Grant cmsuser access to isolate
+RUN usermod -aG isolate cmsuser
 
 # Set cmsuser as default user
 USER cmsuser

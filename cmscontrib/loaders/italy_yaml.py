@@ -61,6 +61,32 @@ def getmtime(fname):
     return os.stat(fname).st_mtime
 
 
+def touch_marker(path: str) -> None:
+    """Best-effort marker update for source trees that may be read-only."""
+    try:
+        touch(path)
+    except PermissionError:
+        logger.warning(
+            "Cannot write import marker %s. Continuing without on-disk import "
+            "timestamps because the source directory is not writable.",
+            path,
+        )
+
+
+def remove_marker(path: str) -> None:
+    """Best-effort marker cleanup for source trees that may be read-only."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except PermissionError:
+        logger.warning(
+            "Cannot remove import marker %s. Continuing because the source "
+            "directory is not writable.",
+            path,
+        )
+
+
 yaml_cache = {}
 
 def load_yaml_from_path(path):
@@ -169,9 +195,9 @@ class YamlLoader(ContestLoader, TaskLoader, UserLoader, TeamLoader):
         conf = load_yaml_from_path(os.path.join(self.path, "contest.yaml"))
 
         # Here we update the time of the last import
-        touch(os.path.join(self.path, ".itime_contest"))
+        touch_marker(os.path.join(self.path, ".itime_contest"))
         # If this file is not deleted, then the import failed
-        touch(os.path.join(self.path, ".import_error_contest"))
+        touch_marker(os.path.join(self.path, ".import_error_contest"))
 
         args = {}
 
@@ -260,7 +286,7 @@ class YamlLoader(ContestLoader, TaskLoader, UserLoader, TeamLoader):
             p["password"] = build_password(p["password"])
 
         # Import was successful
-        os.remove(os.path.join(self.path, ".import_error_contest"))
+        remove_marker(os.path.join(self.path, ".import_error_contest"))
 
         logger.info("Contest parameters loaded.")
 
@@ -369,9 +395,9 @@ class YamlLoader(ContestLoader, TaskLoader, UserLoader, TeamLoader):
                 raise err
 
         # Here we update the time of the last import
-        touch(os.path.join(self.path, ".itime"))
+        touch_marker(os.path.join(self.path, ".itime"))
         # If this file is not deleted, then the import failed
-        touch(os.path.join(self.path, ".import_error"))
+        touch_marker(os.path.join(self.path, ".import_error"))
 
         args = {}
 
@@ -823,7 +849,7 @@ class YamlLoader(ContestLoader, TaskLoader, UserLoader, TeamLoader):
         task.active_dataset = dataset
 
         # Import was successful
-        os.remove(os.path.join(self.path, ".import_error"))
+        remove_marker(os.path.join(self.path, ".import_error"))
 
         logger.info("Task parameters loaded.")
 
