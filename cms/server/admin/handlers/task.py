@@ -39,7 +39,12 @@ except Exception:
 import tornado.web
 
 import cms.ai as cms_ai
-from cms.ai_grading import AI_GRADING_RULES_FILENAME
+from cms.ai_grading import (
+    AI_GRADING_RULES_FILENAME,
+    infer_task_ai_grading_payload_from_statement,
+    load_task_ai_grading_payload,
+    normalize_ai_grading_payload,
+)
 from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Testcase
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
@@ -291,6 +296,182 @@ def _store_generated_testcases(handler, task, dataset, preview_rows):
         saved_count += 1
 
     return saved_count
+
+
+def _empty_ai_grading_rule_form() -> dict:
+    return {
+        "name": "",
+        "requirement": "",
+        "penalty_multiplier": "",
+        "languages": "",
+    }
+
+
+def _empty_ai_grading_form() -> dict:
+    return {
+        "enabled": False,
+        "problem_context": "",
+        "combine_penalties": "product",
+        "rules": [_empty_ai_grading_rule_form()],
+        "has_saved_config": False,
+    }
+
+
+def _payload_to_ai_grading_form(payload: dict | None) -> dict:
+    if payload is None:
+        return _empty_ai_grading_form()
+
+    rules = [
+        {
+            "name": str(rule.get("name", "")).strip(),
+            "requirement": str(rule.get("requirement", "")).strip(),
+            "penalty_multiplier": (
+                ""
+                if rule.get("penalty_multiplier") in (None, "")
+                else str(rule.get("penalty_multiplier"))
+            ),
+            "languages": ", ".join(rule.get("languages", [])),
+        }
+        for rule in payload.get("rules", [])
+    ]
+
+    return {
+        "enabled": bool(payload.get("enabled", True)),
+        "problem_context": str(payload.get("problem_context", "")).strip(),
+        "combine_penalties": str(payload.get("combine_penalties", "product")).strip().lower(),
+        "rules": rules or [_empty_ai_grading_rule_form()],
+        "has_saved_config": True,
+    }
+
+
+def _read_ai_grading_form_from_request(handler: BaseHandler) -> dict:
+    names = handler.get_arguments("ai_rule_name")
+    requirements = handler.get_arguments("ai_rule_requirement")
+    penalty_multipliers = handler.get_arguments("ai_rule_penalty_multiplier")
+    languages = handler.get_arguments("ai_rule_languages")
+
+    rules_count = max(
+        len(names),
+        len(requirements),
+        len(penalty_multipliers),
+        len(languages),
+        1,
+    )
+
+    rules = []
+    for index in range(rules_count):
+        rules.append(
+            {
+                "name": names[index].strip() if index < len(names) else "",
+                "requirement": (
+                    requirements[index].strip() if index < len(requirements) else ""
+                ),
+                "penalty_multiplier": (
+                    penalty_multipliers[index].strip()
+                    if index < len(penalty_multipliers)
+                    else ""
+                ),
+                "languages": languages[index].strip() if index < len(languages) else "",
+            }
+        )
+
+    return {
+        "enabled": "enabled" in handler.request.arguments,
+        "problem_context": handler.get_argument("problem_context", "").strip(),
+        "combine_penalties": (
+            handler.get_argument("combine_penalties", "product").strip().lower()
+            or "product"
+        ),
+        "rules": rules,
+        "has_saved_config": False,
+    }
+
+
+def _payload_from_ai_grading_form(form: dict) -> dict:
+    payload = {
+        "enabled": bool(form.get("enabled", False)),
+        "problem_context": str(form.get("problem_context", "")).strip(),
+        "combine_penalties": str(form.get("combine_penalties", "product")).strip().lower(),
+        "rules": [],
+    }
+
+    for index, rule in enumerate(form.get("rules", []), start=1):
+        name = str(rule.get("name", "")).strip()
+        requirement = str(rule.get("requirement", "")).strip()
+        penalty_text = str(rule.get("penalty_multiplier", "")).strip()
+        languages_text = str(rule.get("languages", "")).strip()
+
+        if not any((name, requirement, penalty_text, languages_text)):
+            continue
+
+        if not requirement:
+            raise ValueError(f"AI grading rule #{index} must define a requirement.")
+
+        try:
+            penalty_multiplier = 0.5 if penalty_text == "" else float(penalty_text)
+        except ValueError as error:
+            raise ValueError(
+                f"AI grading rule #{index} has an invalid penalty multiplier."
+            ) from error
+
+        if not 0.0 <= penalty_multiplier <= 1.0:
+            raise ValueError(
+                f"AI grading rule #{index} must use a penalty multiplier between 0 and 1."
+            )
+
+        languages = [language.strip() for language in languages_text.split(",") if language.strip()]
+        rule_payload = {
+            "name": name or f"Rule {index}",
+            "requirement": requirement,
+            "penalty_multiplier": penalty_multiplier,
+        }
+        if languages:
+            rule_payload["languages"] = languages
+        payload["rules"].append(rule_payload)
+
+    return normalize_ai_grading_payload(
+        payload, allow_empty_rules=not payload["enabled"]
+    )
+
+
+def _is_empty_ai_grading_payload(payload: dict) -> bool:
+    return (
+        not payload.get("enabled", False)
+        and str(payload.get("problem_context", "")).strip() == ""
+        and str(payload.get("combine_penalties", "product")).strip().lower() == "product"
+        and len(payload.get("rules", [])) == 0
+    )
+
+
+def _render_task_page(
+    handler: BaseHandler,
+    task: Task,
+    *,
+    ai_grading_form: dict | None = None,
+    ai_grading_error: str | None = None,
+):
+    handler.contest = task.contest
+
+    if ai_grading_form is None:
+        try:
+            ai_grading_form = _payload_to_ai_grading_form(
+                load_task_ai_grading_payload(task, handler.service.file_cacher)
+            )
+        except Exception as error:
+            ai_grading_form = _empty_ai_grading_form()
+            ai_grading_error = str(error)
+
+    handler.r_params = handler.render_params()
+    handler.r_params["task"] = task
+    handler.r_params["primary_statements"] = task.primary_statements
+    handler.r_params["ai_grading_rules_filename"] = AI_GRADING_RULES_FILENAME
+    handler.r_params["ai_grading_form"] = ai_grading_form
+    handler.r_params["ai_grading_error"] = ai_grading_error
+    handler.r_params["submissions"] = \
+        handler.sql_session.query(Submission)\
+            .join(Task).filter(Task.id == task.id)\
+            .order_by(Submission.timestamp.desc()).all()
+    handler.render("task.html", **handler.r_params)
 
 
 class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
@@ -701,21 +882,50 @@ class TaskHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
-        self.contest = task.contest
-
-        self.r_params = self.render_params()
-        self.r_params["task"] = task
-        self.r_params["primary_statements"] = task.primary_statements
-        self.r_params["ai_grading_rules_filename"] = AI_GRADING_RULES_FILENAME
-        self.r_params["submissions"] = \
-            self.sql_session.query(Submission)\
-                .join(Task).filter(Task.id == task_id)\
-                .order_by(Submission.timestamp.desc()).all()
-        self.render("task.html", **self.r_params)
+        _render_task_page(self, task)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        ai_grading_action = self.get_argument("ai_grading_action", "").strip()
+
+        if ai_grading_action == "Generate from statement":
+            current_ai_form = _read_ai_grading_form_from_request(self)
+            try:
+                payload = infer_task_ai_grading_payload_from_statement(
+                    task, self.service.file_cacher
+                )
+            except Exception as error:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI grading generation failed",
+                    str(error),
+                )
+                _render_task_page(self, task, ai_grading_form=current_ai_form)
+                return
+
+            if payload is None:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI grading generation failed",
+                    "No explicit AI grading rules could be inferred from the task statement.",
+                )
+                _render_task_page(self, task, ai_grading_form=current_ai_form)
+                return
+
+            generated_form = _payload_to_ai_grading_form(payload)
+            generated_form["enabled"] = current_ai_form["enabled"] or generated_form["enabled"]
+            _render_task_page(self, task, ai_grading_form=generated_form)
+            return
+
+        try:
+            previous_ai_payload = load_task_ai_grading_payload(
+                task, self.service.file_cacher
+            )
+            force_ai_invalidation = False
+        except Exception:
+            previous_ai_payload = None
+            force_ai_invalidation = AI_GRADING_RULES_FILENAME in task.attachments
 
         try:
             attrs = task.get_attrs()
@@ -800,7 +1010,53 @@ class TaskHandler(BaseHandler):
                 self.redirect(self.url("task", task_id))
                 return
 
+        ai_grading_form = _read_ai_grading_form_from_request(self)
+        try:
+            ai_grading_payload = _payload_from_ai_grading_form(ai_grading_form)
+        except Exception as error:
+            self.service.add_notification(
+                make_datetime(), "Invalid AI grading configuration", str(error))
+            _render_task_page(
+                self,
+                task,
+                ai_grading_form=ai_grading_form,
+                ai_grading_error=str(error),
+            )
+            return
+
+        ai_grading_attachment = task.attachments.get(AI_GRADING_RULES_FILENAME)
+        ai_grading_payload_changed = force_ai_invalidation
+        if _is_empty_ai_grading_payload(ai_grading_payload):
+            if ai_grading_attachment is not None:
+                self.sql_session.delete(ai_grading_attachment)
+                ai_grading_payload_changed = True
+        elif force_ai_invalidation or previous_ai_payload != ai_grading_payload:
+            try:
+                digest = self.service.file_cacher.put_file_content(
+                    (json.dumps(ai_grading_payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                    "AI grading rules for %s" % task.name,
+                )
+            except Exception as error:
+                self.service.add_notification(
+                    make_datetime(), "AI grading storage failed", repr(error))
+                _render_task_page(self, task, ai_grading_form=ai_grading_form)
+                return
+
+            if ai_grading_attachment is None:
+                self.sql_session.add(
+                    Attachment(
+                        filename=AI_GRADING_RULES_FILENAME,
+                        digest=digest,
+                        task=task,
+                    )
+                )
+            else:
+                ai_grading_attachment.digest = digest
+            ai_grading_payload_changed = True
+
         if self.try_commit():
+            if ai_grading_payload_changed:
+                self.service.scoring_service.invalidate_submission(task_id=task_id)
             self.service.proxy_service.dataset_updated(
                 task_id=task.id)
         self.redirect(self.url("task", task_id))
