@@ -21,7 +21,7 @@
         Optionally enter a <strong>Task title</strong>. If left empty, the internal name will be used.
       </li>
       <li>
-        Choose the <strong>programming language</strong> in which the task should be solved(C, C++, Java or Python).
+        Choose the <strong>programming language</strong> in which the task should be solved (C, C++, Java or Python).
       </li>
       <li>
         In the large text area, describe the problem clearly. You can describe tasks with integers, arrays,
@@ -50,6 +50,36 @@
     </p>
   </div>
 </details>
+
+<style>
+  .code-editor-wrapper {
+    margin-top: 6px;
+  }
+
+  .CodeMirror {
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    height: auto;
+    min-height: 320px;
+    font-size: 14px;
+  }
+
+  .CodeMirror-scroll {
+    min-height: 320px;
+  }
+
+  .editor-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+
+  .editor-language-note {
+    font-size: 12px;
+    color: #666;
+  }
+</style>
 
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
@@ -111,16 +141,26 @@
       <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
 
       {% if ai_result.input_generator %}
-        <h3>Input generator</h3>
         <div class="form_group">
-          <textarea id="input_generator" name="input_generator" rows="14" cols="100">{{ ai_result.input_generator }}</textarea>
+          <div class="editor-label-row">
+            <h3 style="margin: 0;">Input generator</h3>
+            <span class="editor-language-note">Editor view</span>
+          </div>
+          <div class="code-editor-wrapper">
+            <textarea id="input_generator" name="input_generator" rows="14" cols="100">{{ ai_result.input_generator }}</textarea>
+          </div>
         </div>
       {% endif %}
 
       {% if ai_result.solution %}
-        <h3>Solution</h3>
         <div class="form_group">
-          <textarea id="solution" name="solution" rows="18" cols="100">{{ ai_result.solution }}</textarea>
+          <div class="editor-label-row">
+            <h3 style="margin: 0;">Solution</h3>
+            <span class="editor-language-note">Editor view</span>
+          </div>
+          <div class="code-editor-wrapper">
+            <textarea id="solution" name="solution" rows="18" cols="100">{{ ai_result.solution }}</textarea>
+          </div>
         </div>
       {% endif %}
 
@@ -189,5 +229,50 @@
     <pre>{{ ai_result.raw }}</pre>
   {% endif %}
 {% endif %}
+
+<script>
+  function getCodeMirrorMode(languageValue) {
+    if (languageValue === "python") return "python";
+    if (languageValue === "java") return "text/x-java";
+    if (languageValue === "cpp") return "text/x-c++src";
+    return "text/x-csrc";
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    if (typeof CodeMirror === "undefined") return;
+
+    var selectedLanguage = "{{ language|default('c') }}";
+    var mode = getCodeMirrorMode(selectedLanguage);
+
+    var inputGeneratorTextarea = document.getElementById("input_generator");
+    var solutionTextarea = document.getElementById("solution");
+
+    if (inputGeneratorTextarea) {
+      CodeMirror.fromTextArea(inputGeneratorTextarea, {
+        lineNumbers: true,
+        mode: mode,
+        theme: "dracula",
+        indentUnit: 4,
+        tabSize: 4,
+        lineWrapping: false,
+        matchBrackets: true,
+        autoCloseBrackets: true
+      });
+    }
+
+    if (solutionTextarea) {
+      CodeMirror.fromTextArea(solutionTextarea, {
+        lineNumbers: true,
+        mode: mode,
+        theme: "dracula",
+        indentUnit: 4,
+        tabSize: 4,
+        lineWrapping: false,
+        matchBrackets: true,
+        autoCloseBrackets: true
+      });
+    }
+  });
+</script>
 
 {% endblock core %}
