@@ -439,23 +439,10 @@ def _load_task_ai_grading_config_from_statement(
 ) -> AIGradingConfig | None:
     """Infer AI grading config from the task statement PDFs."""
 
-    statement_texts = []
-    for statement in task.statements.values():
-        try:
-            pdf_bytes = file_cacher.get_file_content(statement.digest)
-        except Exception:
-            logger.exception(
-                "Failed to read statement PDF for task %s", getattr(task, "name", "<unknown>")
-            )
-            continue
-        text = _extract_pdf_text(pdf_bytes)
-        if text:
-            statement_texts.append(text)
-
-    if len(statement_texts) == 0:
+    merged_text = extract_task_statement_text(task, file_cacher)
+    if merged_text is None:
         return None
 
-    merged_text = "\n\n".join(statement_texts)
     try:
         inferred_config = _infer_ai_grading_config_from_statement_with_llm(task, merged_text)
     except cms_ai.AIError:
@@ -476,6 +463,43 @@ def _load_task_ai_grading_config_from_statement(
         combine_penalties="product",
         rules=rules,
     )
+
+
+def extract_task_statement_text(
+    task: Any, file_cacher: "FileCacher"
+) -> str | None:
+    """Extract merged text from task statement PDFs, preferring primary ones."""
+
+    statements = list(task.statements.values())
+    primary_languages = set(getattr(task, "primary_statements", []) or [])
+    preferred_statements = [
+        statement
+        for statement in statements
+        if getattr(statement, "language", None) in primary_languages
+    ]
+
+    if preferred_statements:
+        statements_to_read = preferred_statements
+    else:
+        statements_to_read = statements
+
+    statement_texts = []
+    for statement in statements_to_read:
+        try:
+            pdf_bytes = file_cacher.get_file_content(statement.digest)
+        except Exception:
+            logger.exception(
+                "Failed to read statement PDF for task %s", getattr(task, "name", "<unknown>")
+            )
+            continue
+        text = _extract_pdf_text(pdf_bytes)
+        if text:
+            statement_texts.append(text)
+
+    if len(statement_texts) == 0:
+        return None
+
+    return "\n\n".join(statement_texts)
 
 
 def infer_task_ai_grading_payload_from_statement(

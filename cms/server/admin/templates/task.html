@@ -486,6 +486,9 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
       <a href="{{ url("dataset", dataset.id, "testcases", "add_multiple") }}">Add multiple testcases</a>
 {% endif %}
       <a href="{{ url("dataset", dataset.id, "testcases", "download") }}">Download all testcases</a>
+{% if admin.permission_all %}
+      <a href="{{ url("dataset", dataset.id, "testcases", "generate_ai") }}">Generate AI tests</a>
+{% endif %}
       <table class="bordered" style="text-align:center">
         <thead>
           <tr>

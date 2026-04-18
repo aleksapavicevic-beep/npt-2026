@@ -41,6 +41,7 @@ import tornado.web
 import cms.ai as cms_ai
 from cms.ai_grading import (
     AI_GRADING_RULES_FILENAME,
+    extract_task_statement_text,
     infer_task_ai_grading_payload_from_statement,
     load_task_ai_grading_payload,
     normalize_ai_grading_payload,
@@ -269,24 +270,33 @@ def _read_preview_rows_from_request(handler):
 
 
 def _store_generated_testcases(handler, task, dataset, preview_rows):
+    existing_codenames = set(dataset.testcases.keys())
+    next_index = 1
     saved_count = 0
-    for index, row in enumerate(preview_rows, start=1):
+    for row in preview_rows:
         input_text = row.get("input", "")
         output_text = row.get("output", "")
         if input_text == "" and output_text == "":
             continue
 
+        while True:
+            codename = "generated_%03d" % next_index
+            next_index += 1
+            if codename not in existing_codenames:
+                existing_codenames.add(codename)
+                break
+
         input_digest = handler.service.file_cacher.put_file_content(
             input_text.encode("utf-8"),
-            "Generated testcase input %d for task %s" % (index, task.name),
+            "Generated testcase input %s for task %s" % (codename, task.name),
         )
         output_digest = handler.service.file_cacher.put_file_content(
             output_text.encode("utf-8"),
-            "Generated testcase output %d for task %s" % (index, task.name),
+            "Generated testcase output %s for task %s" % (codename, task.name),
         )
         handler.sql_session.add(
             Testcase(
-                codename="generated_%03d" % index,
+                codename=codename,
                 public=False,
                 input=input_digest,
                 output=output_digest,
@@ -296,6 +306,85 @@ def _store_generated_testcases(handler, task, dataset, preview_rows):
         saved_count += 1
 
     return saved_count
+
+
+def _generate_ai_testcases_from_statement(handler, task, num_examples=3, language="c"):
+    prompt = extract_task_statement_text(task, handler.service.file_cacher)
+    if not prompt:
+        raise ValueError("No readable statement text was found for this task.")
+
+    language = _normalize_generation_language(language)
+
+    solution_result = cms_ai.generate_code_from_prompt(
+        _build_solution_generation_prompt(prompt, language),
+        "solution",
+    )
+    solution_code = solution_result.get("solution", "")
+    if not solution_code.strip():
+        raise cms_ai.AIError("AI response did not contain a valid solution.")
+
+    generator_result = cms_ai.generate_code_from_prompt(
+        _build_input_generator_prompt(
+            prompt,
+            language,
+            solution_code,
+        ),
+        "input_generator",
+    )
+    generator_code = generator_result.get("input_generator", "")
+    if not generator_code.strip():
+        raise cms_ai.AIError("AI response did not contain a valid input generator.")
+
+    for _ in range(2):
+        preview_check = run_generator_and_solution_multiple(
+            generator_code,
+            solution_code,
+            1,
+            language,
+        )
+        if preview_check["ok"]:
+            break
+
+        if not _preview_failure_looks_generator_related(preview_check):
+            break
+
+        repaired_generator_result = cms_ai.generate_code_from_prompt(
+            _build_input_generator_repair_prompt(
+                prompt,
+                language,
+                solution_code,
+                generator_code,
+                preview_check.get("output", ""),
+            ),
+            "input_generator",
+        )
+        repaired_generator_code = repaired_generator_result.get("input_generator", "")
+        if not repaired_generator_code.strip():
+            break
+
+        if repaired_generator_code.strip() == generator_code.strip():
+            break
+
+        generator_result = repaired_generator_result
+        generator_code = repaired_generator_code
+
+    run_result = run_generator_and_solution_multiple(
+        generator_code,
+        solution_code,
+        num_examples,
+        language,
+    )
+
+    preview_rows = run_result.get("preview_rows", [])
+    if not run_result["ok"] and len(preview_rows) == 0:
+        raise cms_ai.AIError(
+            run_result.get(
+                "output",
+                "Could not generate preview testcases from the task statement.",
+            )
+        )
+
+    return preview_rows
 
 
 def _empty_ai_grading_rule_form() -> dict:
@@ -1060,6 +1149,73 @@ class TaskHandler(BaseHandler):
             self.service.proxy_service.dataset_updated(
                 task_id=task.id)
         self.redirect(self.url("task", task_id))
+
+
+class GenerateDatasetAITestcasesHandler(BaseHandler):
+    """Generate testcase examples for an existing dataset from the task statement."""
+
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def get(self, dataset_id):
+        dataset = self.safe_get_item(Dataset, dataset_id)
+        task = dataset.task
+
+        try:
+            preview_rows = _generate_ai_testcases_from_statement(self, task)
+        except ValueError as error:
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                str(error),
+            )
+            self.redirect(self.url("task", task.id))
+            return
+        except cms_ai.AIError as error:
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                str(error),
+            )
+            self.redirect(self.url("task", task.id))
+            return
+        except Exception as error:
+            logger.exception(
+                "Unexpected AI testcase generation failure for task %s",
+                getattr(task, "name", "<unknown>"),
+            )
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                str(error),
+            )
+            self.redirect(self.url("task", task.id))
+            return
+
+        saved_testcases = _store_generated_testcases(
+            self,
+            task,
+            dataset,
+            preview_rows,
+        )
+
+        if saved_testcases == 0:
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                "AI generation finished, but no testcase could be saved.",
+            )
+            self.redirect(self.url("task", task.id))
+            return
+
+        if self.try_commit():
+            self.service.proxy_service.dataset_updated(task_id=task.id)
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation completed",
+                "Saved %d generated testcase(s) to dataset '%s'."
+                % (saved_testcases, dataset.description),
+            )
+
+        self.redirect(self.url("task", task.id))
 
 
 class AddStatementHandler(BaseHandler):
