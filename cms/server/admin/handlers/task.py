@@ -90,6 +90,10 @@ def _language_label(language):
     return labels.get(normalized, "C")
 
 
+def _generated_statement_language():
+    return "en"
+
+
 def _extract_possible_constraints_hint(prompt):
     lines = [line.strip() for line in prompt.splitlines() if line.strip()]
     constraint_like = []
@@ -817,6 +821,19 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             )
             self.sql_session.add(dataset)
             task.active_dataset = dataset
+
+            statement_language = _generated_statement_language()
+            statement_pdf = text_to_pdf_bytes(
+                prompt,
+                title="%s - Statement" % title,
+            )
+            statement_digest = self.service.file_cacher.put_file_content(
+                statement_pdf,
+                "Statement for task %s (lang: %s)" % (task_name, statement_language),
+            )
+            self.sql_session.add(
+                Statement(statement_language, statement_digest, task=task)
+            )
 
             if input_generator:
                 generator_pdf = text_to_pdf_bytes(
