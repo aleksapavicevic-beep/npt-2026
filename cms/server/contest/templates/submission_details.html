@@ -6,6 +6,41 @@
 </div>
 {% endif %}
 
+{% if ai_grading is not none %}
+<h3>{% trans %}AI Requirement Check{% endtrans %}</h3>
+<table class="table table-bordered" style="table-layout: fixed;">
+    <tbody>
+        <tr>
+            <th>{% trans %}Score adjustment:{% endtrans %}</th>
+            <td>{{ ai_grading["adjusted_score"]|format_decimal }} / {{ ai_grading["base_score"]|format_decimal }}</td>
+        </tr>
+        <tr>
+            <th>{% trans %}Applied multiplier:{% endtrans %}</th>
+            <td>{{ ai_grading["overall_multiplier"]|format_decimal }}</td>
+        </tr>
+    {% for rule in ai_grading["rules"] %}
+        <tr>
+            <th>{{ rule["name"] }}</th>
+            <td>
+                {% if rule["compliant"] %}
+                    {% trans %}Satisfied{% endtrans %}
+                {% else %}
+                    {% trans %}Not satisfied{% endtrans %}
+                {% endif %}
+                ({{ rule["confidence"]|format_decimal }})
+                <br/>
+                {{ rule["explanation"] }}
+            {% if rule["evidence"] %}
+                <br/>
+                {{ rule["evidence"]|join("; ") }}
+            {% endif %}
+            </td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% endif %}
+
 {% if sr is not none and sr.compiled() %}
 <h3>{% trans %}Compilation output{% endtrans %}</h3>{# TODO: trim long outputs and add facility to see raw #}
 <table class="table table-bordered" style="table-layout: fixed;">

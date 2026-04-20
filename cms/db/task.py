@@ -258,6 +258,18 @@ class Task(Base):
         passive_deletes=True,
         back_populates="task")
 
+    @property
+    def public_attachments(self) -> dict[str, "Attachment"]:
+        """Return attachments that should be visible to contestants."""
+
+        from cms.ai_grading import is_internal_task_attachment
+
+        return {
+            filename: attachment
+            for filename, attachment in self.attachments.items()
+            if not is_internal_task_attachment(filename)
+        }
+
     datasets: list["Dataset"] = relationship(
         "Dataset",
         # Due to active_dataset_id, SQLAlchemy cannot unambiguously

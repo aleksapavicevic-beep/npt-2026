@@ -10,4 +10,19 @@
   <input type="submit" value="Upload">
   <input type="Reset" >
 </form>
+<p>
+  To enable AI requirement grading for this task, upload a JSON file named
+  <code>{{ ai_grading_rules_filename }}</code>. This reserved attachment stays hidden
+  from contestants.
+</p>
+<pre>{
+  "problem_context": "Factorial of n. The statement requires recursion.",
+  "rules": [
+    {
+      "name": "Use recursion",
+      "requirement": "The contestant must solve the task using recursion.",
+      "penalty_multiplier": 0.5
+    }
+  ]
+}</pre>
 {% endblock core %}

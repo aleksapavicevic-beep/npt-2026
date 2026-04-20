@@ -10,6 +10,8 @@ services:
     build: ..
     depends_on:
       - "devdb"
+    env_file:
+      - ../.env
     environment:
       CMS_CONFIG: /home/cmsuser/cms/etc/cms-devdb.toml
     volumes:
