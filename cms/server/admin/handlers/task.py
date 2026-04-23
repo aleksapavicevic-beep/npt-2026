@@ -403,6 +403,7 @@ def _empty_ai_grading_rule_form() -> dict:
 def _empty_ai_grading_form() -> dict:
     return {
         "enabled": False,
+        "hide_summary_from_students": False,
         "problem_context": "",
         "combine_penalties": "product",
         "rules": [_empty_ai_grading_rule_form()],
@@ -430,6 +431,9 @@ def _payload_to_ai_grading_form(payload: dict | None) -> dict:
 
     return {
         "enabled": bool(payload.get("enabled", True)),
+        "hide_summary_from_students": not bool(
+            payload.get("show_summary_to_students", True)
+        ),
         "problem_context": str(payload.get("problem_context", "")).strip(),
         "combine_penalties": str(payload.get("combine_penalties", "product")).strip().lower(),
         "rules": rules or [_empty_ai_grading_rule_form()],
@@ -470,6 +474,9 @@ def _read_ai_grading_form_from_request(handler: BaseHandler) -> dict:
 
     return {
         "enabled": "enabled" in handler.request.arguments,
+        "hide_summary_from_students": (
+            "hide_summary_from_students" in handler.request.arguments
+        ),
         "problem_context": handler.get_argument("problem_context", "").strip(),
         "combine_penalties": (
             handler.get_argument("combine_penalties", "product").strip().lower()
@@ -483,6 +490,9 @@ def _read_ai_grading_form_from_request(handler: BaseHandler) -> dict:
 def _payload_from_ai_grading_form(form: dict) -> dict:
     payload = {
         "enabled": bool(form.get("enabled", False)),
+        "show_summary_to_students": not bool(
+            form.get("hide_summary_from_students", False)
+        ),
         "problem_context": str(form.get("problem_context", "")).strip(),
         "combine_penalties": str(form.get("combine_penalties", "product")).strip().lower(),
         "rules": [],
@@ -530,6 +540,7 @@ def _payload_from_ai_grading_form(form: dict) -> dict:
 def _is_empty_ai_grading_payload(payload: dict) -> bool:
     return (
         not payload.get("enabled", False)
+        and bool(payload.get("show_summary_to_students", True))
         and str(payload.get("problem_context", "")).strip() == ""
         and str(payload.get("combine_penalties", "product")).strip().lower() == "product"
         and len(payload.get("rules", [])) == 0

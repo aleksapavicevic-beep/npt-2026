@@ -46,6 +46,7 @@ except:
 import tornado.web
 from sqlalchemy.orm import joinedload
 
+from cms.ai_grading import show_ai_grading_summary_to_students
 from cms import config, FEEDBACK_LEVEL_FULL
 from cms.db import Submission, SubmissionResult
 from cms.grading.languagemanager import get_language
@@ -323,6 +324,11 @@ class SubmissionDetailsHandler(ContestHandler):
             else:
                 raw_details = sr.public_score_type_score_details
                 ai_grading = sr.public_ai_grading_details
+
+            if not show_ai_grading_summary_to_students(
+                task, self.service.file_cacher
+            ):
+                ai_grading = None
 
             if is_analysis_mode:
                 feedback_level = FEEDBACK_LEVEL_FULL

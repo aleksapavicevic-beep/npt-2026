@@ -206,6 +206,9 @@ def normalize_ai_grading_payload(
 
     return {
         "enabled": enabled,
+        "show_summary_to_students": _coerce_bool(
+            payload.get("show_summary_to_students", True), default=True
+        ),
         "problem_context": str(payload.get("problem_context", "")).strip(),
         "combine_penalties": combine_penalties,
         "rules": rules,
@@ -219,10 +222,22 @@ def ai_grading_config_to_payload(
 
     return {
         "enabled": enabled,
+        "show_summary_to_students": True,
         "problem_context": config.problem_context,
         "combine_penalties": config.combine_penalties,
         "rules": [_rule_to_payload(rule) for rule in config.rules],
     }
+
+
+def show_ai_grading_summary_to_students(task: Any, file_cacher: Any) -> bool:
+    """Return whether contestants should see AI grading details for a task."""
+
+    try:
+        payload = load_task_ai_grading_payload(task, file_cacher)
+    except Exception:
+        return True
+
+    return _coerce_bool(payload.get("show_summary_to_students", True), default=True)
 
 
 def is_internal_task_attachment(filename: str) -> bool:

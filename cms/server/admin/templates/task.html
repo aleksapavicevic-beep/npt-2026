@@ -565,6 +565,18 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
       </tr>
       <tr>
         <td>
+          <span class="info" title="Control whether contestants can see AI grading details in the submission details page on Contest Web Server."></span>
+          Hide AI summary from contestants
+        </td>
+        <td>
+          <label>
+            <input type="checkbox" name="hide_summary_from_students" value="1" {% if ai_grading_form.hide_summary_from_students %}checked{% endif %} />
+            When checked, contestants cannot see the AI Requirement Check table.
+          </label>
+        </td>
+      </tr>
+      <tr>
+        <td>
           <span class="info" title="How to combine penalties when multiple AI grading rules fail for the same submission."></span>
           Combine penalties
         </td>
