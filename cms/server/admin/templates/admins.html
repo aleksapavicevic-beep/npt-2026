@@ -15,6 +15,7 @@
         <th>Name</th>
         <th>All permissions</th>
         <th>Messaging permissions</th>
+        <th>Professor permissions</th>
       </tr>
     </thead>
     <tbody>
@@ -31,6 +32,7 @@
         <td>{{ a.name }}</td>
         <td>{{ a.permission_all }}</td>
         <td>{{ a.permission_messaging }}</td>
+        <td>{{ a.permission_professor }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -53,6 +55,8 @@
   <li>The "Messaging" permissions allow the admin to communicate with
     the contestants, answering questions, sending private messages
     and announcements.</li>
+  <li>The "Professor" permissions allow the admin to manage contests
+    assigned to them and the tasks attached to those contests.</li>
 </ul>
 
 {% endblock core %}

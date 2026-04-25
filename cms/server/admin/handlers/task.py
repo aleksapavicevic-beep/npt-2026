@@ -46,7 +46,7 @@ from cms.ai_grading import (
     load_task_ai_grading_payload,
     normalize_ai_grading_payload,
 )
-from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Testcase
+from cms.db import Attachment, Contest, Dataset, Session, Statement, Submission, Task, Testcase
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
 from ..code_runner import run_generator_and_solution_multiple
@@ -578,8 +578,13 @@ def _render_task_page(
     handler.render("task.html", **handler.r_params)
 
 
-class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
-    @require_permission(BaseHandler.PERMISSION_ALL)
+class AddTaskHandler(BaseHandler):
+    @require_permission("all,professor")
+    def get(self):
+        self.r_params = self.render_params()
+        self.render("add_task.html", **self.r_params)
+
+    @require_permission("all,professor")
     def post(self):
         fallback_page = self.url("tasks", "add")
 
@@ -592,6 +597,21 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             attrs["submission_format"] = ["%s.%%l" % attrs["name"]]
 
             task = Task(**attrs)
+            if self.is_professor():
+                contest = self.sql_session.query(Contest)\
+                    .filter(Contest.admin_id == self.current_user.id)\
+                    .order_by(Contest.name)\
+                    .first()
+                if contest is None:
+                    self.service.add_notification(
+                        make_datetime(),
+                        "Invalid task",
+                        "No contest assigned to this professor.",
+                    )
+                    self.redirect(self.url("tasks", "generate"))
+                    return
+                task.contest = contest
+                task.num = len(contest.tasks)
             self.sql_session.add(task)
 
         except Exception as error:
@@ -626,10 +646,10 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             self.redirect(fallback_page)
 
 
-class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission_all=True)):
+class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html")):
     """Generate a task definition from a natural language description."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self):
         self.r_params = self.render_params()
         self.r_params["prompt"] = ""
@@ -644,7 +664,7 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         self.r_params["num_examples"] = 3
         self.render("generate_task.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self):
         prompt = self.get_argument("prompt", "").strip()
         task_name = self.get_argument("task_name", "").strip()
@@ -819,6 +839,15 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
 
             task = Task(name=task_name, title=title)
             task.submission_format = ["%s.%%l" % task_name]
+            if self.is_professor():
+                contest = self.sql_session.query(Contest)\
+                    .filter(Contest.admin_id == self.current_user.id)\
+                    .order_by(Contest.name)\
+                    .first()
+                if contest is None:
+                    raise ValueError("No contest assigned to this professor")
+                task.contest = contest
+                task.num = len(contest.tasks)
             self.sql_session.add(task)
 
             dataset = Dataset(
@@ -999,11 +1028,15 @@ class TaskHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        if not self.can_view_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this task")
         _render_task_page(self, task)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         ai_grading_action = self.get_argument("ai_grading_action", "").strip()
 
         if ai_grading_action == "Generate from statement":
@@ -1182,10 +1215,12 @@ class TaskHandler(BaseHandler):
 class GenerateDatasetAITestcasesHandler(BaseHandler):
     """Generate testcase examples for an existing dataset from the task statement."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         try:
             preview_rows = _generate_ai_testcases_from_statement(self, task)
@@ -1249,20 +1284,24 @@ class GenerateDatasetAITestcasesHandler(BaseHandler):
 class AddStatementHandler(BaseHandler):
     """Add a statement to a task."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
         self.r_params["task"] = task
         self.render("add_statement.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, task_id):
         fallback_page = self.url("task", task_id, "statements", "add")
 
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         language = self.get_argument("language", "")
         if len(language) == 0:
@@ -1314,10 +1353,12 @@ class AddStatementHandler(BaseHandler):
 class StatementHandler(BaseHandler):
     """Delete a statement."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def delete(self, task_id, statement_id):
         statement = self.safe_get_item(Statement, statement_id)
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         if task is not statement.task:
             raise tornado.web.HTTPError(404)
@@ -1332,9 +1373,11 @@ class StatementHandler(BaseHandler):
 class AddAttachmentHandler(BaseHandler):
     """Add an attachment to a task."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
@@ -1342,11 +1385,13 @@ class AddAttachmentHandler(BaseHandler):
         self.r_params["ai_grading_rules_filename"] = AI_GRADING_RULES_FILENAME
         self.render("add_attachment.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, task_id):
         fallback_page = self.url("task", task_id, "attachments", "add")
 
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         attachment = self.request.files["attachment"][0]
         task_name = task.name
@@ -1381,10 +1426,12 @@ class AddAttachmentHandler(BaseHandler):
 class AttachmentHandler(BaseHandler):
     """Delete an attachment."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def delete(self, task_id, attachment_id):
         attachment = self.safe_get_item(Attachment, attachment_id)
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         if attachment.task is not task:
             raise tornado.web.HTTPError(404)
@@ -1400,9 +1447,11 @@ class AttachmentHandler(BaseHandler):
 class AddDatasetHandler(BaseHandler):
     """Add a new, clean dataset to a task."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         original_dataset = None
@@ -1416,11 +1465,13 @@ class AddDatasetHandler(BaseHandler):
         self.r_params["default_description"] = description
         self.render("add_dataset.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, task_id):
         fallback_page = self.url("task", task_id, "add_dataset")
 
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         try:
             attrs = dict()
@@ -1467,7 +1518,7 @@ class TaskListHandler(SimpleHandler("tasks.html")):
 
     REMOVE = "Remove"
 
-    @require_permission(BaseHandler.AUTHENTICATED)
+    @require_permission("all,professor")
     def post(self):
         task_id = self.get_argument("task_id")
         operation = self.get_argument("operation")
@@ -1484,9 +1535,11 @@ class TaskListHandler(SimpleHandler("tasks.html")):
 class RemoveTaskHandler(BaseHandler):
     """Get returns a page asking for confirmation, delete actually removes the task from CMS."""
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         submission_query = self.sql_session.query(Submission)\
             .filter(Submission.task == task)
 
@@ -1494,9 +1547,11 @@ class RemoveTaskHandler(BaseHandler):
         self.r_params["task"] = task
         self.render("task_remove.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def delete(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         contest_id = task.contest_id
         num = task.num
 

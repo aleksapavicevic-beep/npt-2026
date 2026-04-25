@@ -46,6 +46,12 @@ RPCS_ALLOWED_FOR_ALL = RPCS_ALLOWED_FOR_MESSAGING + [
 ]
 
 
+RPCS_ALLOWED_FOR_PROFESSOR = RPCS_ALLOWED_FOR_AUTHENTICATED + [
+    ("EvaluationService", "invalidate_submission"),
+    ("ScoringService", "invalidate_submission"),
+]
+
+
 def rpc_authorization_checker(
     admin_id: int | None, service: str, shard: int, method: str
 ) -> bool:
@@ -70,6 +76,9 @@ def rpc_authorization_checker(
 
         if admin.permission_all:
             return (service, method) in RPCS_ALLOWED_FOR_ALL
+
+        elif admin.permission_professor:
+            return (service, method) in RPCS_ALLOWED_FOR_PROFESSOR
 
         elif admin.permission_messaging:
             return (service, method) in RPCS_ALLOWED_FOR_MESSAGING

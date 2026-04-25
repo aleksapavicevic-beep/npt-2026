@@ -28,19 +28,30 @@
 
 """
 
+import tornado.web
+
 from cms import ServiceCoord, get_service_shards, get_service_address
-from cms.db import Contest, Participation, Submission
+from cms.db import Admin, Contest, Participation, Submission
 from cmscommon.datetime import make_datetime
 
 from .base import BaseHandler, SimpleContestHandler, SimpleHandler, \
     require_permission
 
 
-class AddContestHandler(
-        SimpleHandler("add_contest.html", permission_all=True)):
+class AddContestHandler(BaseHandler):
     """Adds a new contest.
 
     """
+
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def get(self):
+        self.r_params = self.render_params()
+        self.r_params["professor_admins"] = self.sql_session.query(Admin)\
+            .filter(Admin.permission_professor.is_(True))\
+            .filter(Admin.enabled.is_(True))\
+            .order_by(Admin.username).all()
+        self.render("add_contest.html", **self.r_params)
+
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self):
         fallback_page = self.url("contests", "add")
@@ -54,6 +65,9 @@ class AddContestHandler(
 
             # Create the contest.
             contest = Contest(**attrs)
+            admin_id = self.get_argument("admin_id", "")
+            if admin_id:
+                contest.admin_id = int(admin_id)
             self.sql_session.add(contest)
 
         except Exception as error:
@@ -71,9 +85,21 @@ class AddContestHandler(
 
 
 class ContestHandler(SimpleContestHandler("contest.html")):
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission(BaseHandler.AUTHENTICATED)
+    def get(self, contest_id: str):
+        contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_view_contest(contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
+
+        self.contest = contest
+        self.r_params = self.render_params()
+        self.render("contest.html", **self.r_params)
+
+    @require_permission("all,professor")
     def post(self, contest_id: str):
         contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
 
         try:
             attrs = contest.get_attrs()
@@ -151,6 +177,8 @@ class OverviewHandler(BaseHandler):
     def get(self, contest_id: str | None = None):
         if contest_id is not None:
             self.contest = self.safe_get_item(Contest, contest_id)
+            if not self.can_view_contest(self.contest):
+                raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
 
         self.r_params = self.render_params()
         self.render("overview.html", **self.r_params)
@@ -161,6 +189,8 @@ class ResourcesListHandler(BaseHandler):
     def get(self, contest_id: str | None = None):
         if contest_id is not None:
             self.contest = self.safe_get_item(Contest, contest_id)
+            if not self.can_view_contest(self.contest):
+                raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
 
         self.r_params = self.render_params()
         self.r_params["resource_addresses"] = {}
@@ -179,7 +209,7 @@ class ContestListHandler(SimpleHandler("contests.html")):
 
     REMOVE = "Remove"
 
-    @require_permission(BaseHandler.AUTHENTICATED)
+    @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self):
         contest_id = self.get_argument("contest_id")
         operation = self.get_argument("operation")

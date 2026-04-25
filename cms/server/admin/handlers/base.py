@@ -169,16 +169,23 @@ def require_permission(permission: str = "authenticated", self_allowed: bool = F
     logged in. All other values also implicitly require it. Therefore,
     there is no need to use tornado.web.authenticated if using this.
 
-    permission: one of the permission levels.
+    permission: one of the permission levels, or a comma-separated list
+        of permission levels. Any listed permission grants access.
     self_allowed: if true, interpret the first argument as the
        admin id that can execute the method regardless of their
        permission.
 
     """
-    if permission not in [BaseHandler.PERMISSION_ALL,
-                          BaseHandler.PERMISSION_MESSAGING,
-                          BaseHandler.AUTHENTICATED]:
-        raise ValueError("Invalid permission level %s." % permission)
+    permission_levels = [p.strip() for p in permission.split(",")]
+    valid_permissions = [
+        BaseHandler.PERMISSION_ALL,
+        BaseHandler.PERMISSION_MESSAGING,
+        BaseHandler.PERMISSION_PROFESSOR,
+        BaseHandler.AUTHENTICATED,
+    ]
+    for p in permission_levels:
+        if p not in valid_permissions:
+            raise ValueError("Invalid permission level %s." % p)
 
     _P = typing.ParamSpec("_P")
     _R = typing.TypeVar("_R")
@@ -196,21 +203,24 @@ def require_permission(permission: str = "authenticated", self_allowed: bool = F
             """Check if the permission is present before calling the function.
 
             """
-            if permission == BaseHandler.AUTHENTICATED:
+            if BaseHandler.AUTHENTICATED in permission_levels:
                 return func(self, *args, **kwargs)
 
             user = self.current_user
-            permission_key = "permission_%s" % permission
-            if user.permission_all or getattr(user, permission_key):
+            if user.permission_all:
                 return func(self, *args, **kwargs)
-            else:
-                if self_allowed and len(args) > 0 and int(args[0]) == user.id:
-                    # First argument is assumed to be the admin id,
-                    # encoded as a str, and should match
-                    # the current user id.
+
+            for permission_level in permission_levels:
+                permission_key = "permission_%s" % permission_level
+                if getattr(user, permission_key, False):
                     return func(self, *args, **kwargs)
-                else:
-                    raise tornado.web.HTTPError(403, "Admin is not authorized")
+
+            if self_allowed and len(args) > 0 and int(args[0]) == user.id:
+                # First argument is assumed to be the admin id,
+                # encoded as a str, and should match the current user id.
+                return func(self, *args, **kwargs)
+
+            raise tornado.web.HTTPError(403, "Admin is not authorized")
 
         return newfunc
 
@@ -226,6 +236,7 @@ class BaseHandler(CommonRequestHandler):
     """
     PERMISSION_ALL = "all"
     PERMISSION_MESSAGING = "messaging"
+    PERMISSION_PROFESSOR = "professor"
     AUTHENTICATED = "authenticated"
     current_user: Admin | None
     service: "AdminWebServer"
@@ -302,6 +313,39 @@ class BaseHandler(CommonRequestHandler):
             raise tornado.web.HTTPError(404)
         return entity
 
+    def is_professor(self) -> bool:
+        return (
+            self.current_user is not None
+            and self.current_user.permission_professor
+            and not self.current_user.permission_all
+        )
+
+    def can_manage_contest(self, contest: Contest) -> bool:
+        if self.current_user.permission_all:
+            return True
+        return (
+            self.current_user.permission_professor
+            and contest.admin_id == self.current_user.id
+        )
+
+    def can_view_contest(self, contest: Contest) -> bool:
+        return not self.is_professor() or contest.admin_id == self.current_user.id
+
+    def can_manage_task(self, task: Task) -> bool:
+        if self.current_user.permission_all:
+            return True
+        return (
+            self.current_user.permission_professor
+            and task.contest is not None
+            and task.contest.admin_id == self.current_user.id
+        )
+
+    def can_view_task(self, task: Task) -> bool:
+        return not self.is_professor() or (
+            task.contest is not None
+            and task.contest.admin_id == self.current_user.id
+        )
+
     def prepare(self):
         """This method is executed at the beginning of each request.
 
@@ -342,9 +386,31 @@ class BaseHandler(CommonRequestHandler):
                 .count()
         # TODO: not all pages require all these data.
         # TODO: use a better sorting method.
-        params["contest_list"] = self.sql_session.query(Contest).order_by(Contest.name).all()
-        params["task_list"] = self.sql_session.query(Task).order_by(Task.name).all()
-        params["user_list"] = self.sql_session.query(User).order_by(User.username).all()
+        if self.is_professor():
+            params["contest_list"] = self.sql_session.query(Contest)\
+                .filter(Contest.admin_id == self.current_user.id)\
+                .order_by(Contest.name).all()
+            params["task_list"] = self.sql_session.query(Task)\
+                .join(Contest, Task.contest_id == Contest.id)\
+                .filter(Contest.admin_id == self.current_user.id)\
+                .order_by(Task.name).all()
+
+            professor_contest_ids = [c.id for c in params["contest_list"]]
+            if professor_contest_ids:
+                params["user_list"] = self.sql_session.query(User)\
+                    .join(Participation, Participation.user_id == User.id)\
+                    .filter(Participation.contest_id.in_(professor_contest_ids))\
+                    .distinct()\
+                    .order_by(User.username).all()
+            else:
+                params["user_list"] = []
+        else:
+            params["contest_list"] = self.sql_session.query(Contest)\
+                .order_by(Contest.name).all()
+            params["task_list"] = self.sql_session.query(Task)\
+                .order_by(Task.name).all()
+            params["user_list"] = self.sql_session.query(User)\
+                .order_by(User.username).all()
         params["team_list"] = self.sql_session.query(Team).order_by(Team.name).all()
         return params
 

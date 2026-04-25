@@ -30,6 +30,8 @@ from cmscommon.datetime import make_datetime
 
 from .base import BaseHandler, require_permission
 
+import tornado.web
+
 
 class ContestTasksHandler(BaseHandler):
     REMOVE_FROM_CONTEST = "Remove from contest"
@@ -41,6 +43,8 @@ class ContestTasksHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, contest_id):
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_view_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
 
         self.r_params = self.render_params()
         self.r_params["contest"] = self.contest
@@ -50,11 +54,13 @@ class ContestTasksHandler(BaseHandler):
                 .all()
         self.render("contest_tasks.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, contest_id):
         fallback_page = self.url("contest", contest_id, "tasks")
 
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
 
         try:
             task_id: str = self.get_argument("task_id")
@@ -73,6 +79,8 @@ class ContestTasksHandler(BaseHandler):
             return
 
         task = self.safe_get_item(Task, task_id)
+        if task.contest is not self.contest:
+            raise tornado.web.HTTPError(404)
         task2 = None
 
         # Save the current task_num (position in the contest).
@@ -153,11 +161,13 @@ class ContestTasksHandler(BaseHandler):
 
 
 class AddContestTaskHandler(BaseHandler):
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, contest_id):
         fallback_page = self.url("contest", contest_id, "tasks")
 
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
 
         try:
             task_id: str = self.get_argument("task_id")
@@ -170,6 +180,8 @@ class AddContestTaskHandler(BaseHandler):
             return
 
         task = self.safe_get_item(Task, task_id)
+        if task.contest is not None:
+            raise tornado.web.HTTPError(404)
 
         # Assign the task to the contest.
         task.num = len(self.contest.tasks)

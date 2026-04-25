@@ -306,7 +306,7 @@
   </table>
   <input type="submit"
          value="Update"
-{% if not admin.permission_all %}
+{% if not (admin.permission_all or admin.permission_professor) %}
          disabled
 {% endif %}
          >

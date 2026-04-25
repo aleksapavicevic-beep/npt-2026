@@ -22,6 +22,7 @@
         <th></th>
         <th>Name</th>
         <th>Description</th>
+        <th>Owner</th>
       </tr>
     </thead>
     <tbody>
@@ -32,6 +33,13 @@
         </td>
         <td><a href="{{ url("contest", c.id) }}">{{ c.name }}</a></td>
         <td>{{ c.description }}</td>
+        <td>
+          {% if c.admin_id %}
+          Professor owned
+          {% else %}
+          All admins
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>

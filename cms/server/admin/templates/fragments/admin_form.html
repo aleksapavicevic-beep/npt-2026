@@ -5,12 +5,14 @@
   {% set admin_name = admin_being_edited.name %}
   {% set admin_permission_all = admin_being_edited.permission_all %}
   {% set admin_permission_messaging = admin_being_edited.permission_messaging %}
+  {% set admin_permission_professor = admin_being_edited.permission_professor %}
   {% set admin_enabled = admin_being_edited.enabled %}
 {% else %}
   {% set admin_username = "" %}
   {% set admin_name = "" %}
   {% set admin_permission_all = True %}
   {% set admin_permission_messaging = False %}
+  {% set admin_permission_professor = False %}
   {% set admin_enabled = True %}
 {% endif %}
 
@@ -39,6 +41,12 @@
       <td>Messaging permissions</td>
       <td>
         <input type="checkbox" name="permission_messaging" {% if admin_permission_messaging %}checked{% endif %} />
+      </td>
+    </tr>
+    <tr>
+      <td>Professor permissions</td>
+      <td>
+        <input type="checkbox" name="permission_professor" {% if admin_permission_professor %}checked{% endif %} />
       </td>
     </tr>
     <tr>

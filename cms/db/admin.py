@@ -82,3 +82,10 @@ class Admin(Base):
         Boolean,
         nullable=False,
         default=False)
+
+    # Professor-access bit. If this is set, the admin can manage the
+    # contests they own and the tasks attached to those contests.
+    permission_professor: bool = Column(
+        Boolean,
+        nullable=False,
+        default=False)

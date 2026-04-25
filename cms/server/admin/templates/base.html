@@ -167,7 +167,7 @@ $(document).ready(init);
           </li>
           {% endif %}
 
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
           <li class="menu_entry">
             <a class="menu_link" href="{{ url("tasks", "add") }}">
               (create new task...)
@@ -194,7 +194,7 @@ $(document).ready(init);
             </li>
           {% endif %}
 
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
           <li class="menu_entry">
             <a class="menu_link" href="{{ url("users", "add") }}">
               (create new user...)
@@ -227,7 +227,7 @@ $(document).ready(init);
             </li>
           {% endif %}
 
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
           <li class="menu_entry">
             <a class="menu_link" href="{{ url("teams", "add") }}">
               (create new team...)

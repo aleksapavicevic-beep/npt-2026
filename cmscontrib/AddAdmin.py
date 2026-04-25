@@ -39,14 +39,19 @@ from cmscommon.crypto import generate_random_password, hash_password
 logger = logging.getLogger(__name__)
 
 
-def add_admin(username: str, password: str | None = None) -> bool:
+def add_admin(
+    username: str,
+    password: str | None = None,
+    professor: bool = False,
+) -> bool:
     logger.info("Creating the admin on the database.")
     if password is None:
         password = generate_random_password()
     admin = Admin(username=username,
                   authentication=hash_password(password),
                   name=username,
-                  permission_all=True)
+                  permission_all=not professor,
+                  permission_professor=professor)
     try:
         with SessionGen() as session:
             session.add(admin)
@@ -55,9 +60,14 @@ def add_admin(username: str, password: str | None = None) -> bool:
         logger.error("An admin with the given username already exists.")
         return False
 
-    logger.info("Admin with complete access added. "
-                "Login with username %s and password %s",
-                username, password)
+    if professor:
+        logger.info("Professor admin added. "
+                    "Login with username %s and password %s",
+                    username, password)
+    else:
+        logger.info("Admin with complete access added. "
+                    "Login with username %s and password %s",
+                    username, password)
     return True
 
 
@@ -69,10 +79,12 @@ def main():
     parser.add_argument("username", action="store", type=utf8_decoder,
                         nargs=1)
     parser.add_argument("-p", "--password", action="store", type=utf8_decoder)
+    parser.add_argument("--professor", action="store_true",
+                        help="Create a professor admin with limited permissions.")
 
     args = parser.parse_args()
 
-    success = add_admin(args.username[0], args.password)
+    success = add_admin(args.username[0], args.password, args.professor)
     return 0 if success is True else 1
 
 

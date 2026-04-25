@@ -29,6 +29,8 @@ from cms.db import Contest, Submission, UserTest, Task
 
 from .base import BaseHandler, require_permission
 
+import tornado.web
+
 
 class ContestSubmissionsHandler(BaseHandler):
     """Shows all submissions for this contest.
@@ -37,6 +39,8 @@ class ContestSubmissionsHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, contest_id):
         contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_view_contest(contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
         self.contest = contest
 
         query = self.sql_session.query(Submission).join(Task)\
@@ -54,6 +58,8 @@ class ContestUserTestsHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, contest_id):
         contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_view_contest(contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
         self.contest = contest
 
         query = self.sql_session.query(UserTest).join(Task)\

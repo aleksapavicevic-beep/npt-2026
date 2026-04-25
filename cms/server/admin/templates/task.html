@@ -99,7 +99,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
         <td>
           <span class="info" title="The statements of this task, by language code. Primary statements are shown prominently to contestants."></span>
           Statements
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
           [<a href="{{ url("task", task.id, "statements", "add") }}">add</a>]
 {% endif %}
         </td>
@@ -130,7 +130,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
         <td>
           <span class="info" title="Attachments for this task. Contestant can view and download attachments from the task page."></span>
           Attachments
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
           [<a href="{{ url("task", task.id, "attachments", "add") }}">add</a>]
 {% endif %}
         </td>
@@ -318,7 +318,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
 {% if task.datasets|length == 0 %}
     No datasets have been created for this task.<br/>
 {% endif %}
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
     <a href="{{ url("task", task.id, "add_dataset") }}">Create a new dataset</a><br/>
 {% endif %}
     </p>
@@ -329,7 +329,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
   <div id="dataset_{{ dataset.id }}" class="task_dataset">
 
     <p>
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
       {% if dataset is sameas (task.active_dataset) %}
       [Make Live ...]
       {% else %}
@@ -434,7 +434,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
           <td>
             <span class="info" title="Managers for this task. Managers are sources, headers, libraries or binaries used during the evaluation."></span>
             Managers
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
             [<a href="{{ url("dataset", dataset.id, "managers", "add") }}">add</a>]
 {% endif %}
           </td>
@@ -481,12 +481,12 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
 
   <h4 id="title_testcases_{{ dataset.id }}" class="toggling_on">Test cases</h4>
     <div id="testcases_{{ dataset.id }}" class="task_dataset_testcases">
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
       <a href="{{ url("dataset", dataset.id, "testcases", "add") }}">Add a testcase</a>
       <a href="{{ url("dataset", dataset.id, "testcases", "add_multiple") }}">Add multiple testcases</a>
 {% endif %}
       <a href="{{ url("dataset", dataset.id, "testcases", "download") }}">Download all testcases</a>
-{% if admin.permission_all %}
+{% if admin.permission_all or admin.permission_professor %}
       <a href="{{ url("dataset", dataset.id, "testcases", "generate_ai") }}">Generate AI tests</a>
 {% endif %}
       <table class="bordered" style="text-align:center">
@@ -632,7 +632,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
             <input type="submit"
                    name="ai_grading_action"
                    value="Generate from statement"
-            {% if not admin.permission_all %}
+            {% if not (admin.permission_all or admin.permission_professor) %}
                    disabled
             {% endif %}
                    />
@@ -646,7 +646,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
     <div class="hr"></div>
   </div>
   <input type="submit"
-{% if not admin.permission_all %}
+{% if not (admin.permission_all or admin.permission_professor) %}
          disabled
 {% endif %}
          value="Update" />
@@ -659,7 +659,7 @@ $(document).on("click", ".ai-grading-remove-rule", function(event) {
     <input type="submit"
          name="operation"
          value="Remove" style="float: right;"
-{% if not admin.permission_all %}
+{% if not (admin.permission_all or admin.permission_professor) %}
          disabled
 {% endif %}
          />

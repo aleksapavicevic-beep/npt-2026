@@ -6,9 +6,11 @@
   <h1>Tasks list</h1>
 </div>
 
+{% if admin.permission_all or admin.permission_professor %}
 <p>
   <a href="{{ url("tasks", "generate") }}">Generate a task from text (AI)</a>
 </p>
+{% endif %}
 
 <form action="{{ url("tasks") }}" method="POST">
   {{ xsrf_form_html|safe }}
@@ -16,7 +18,7 @@
    <input type="submit"
          name="operation"
          value="Remove"
-{% if not admin.permission_all %}
+{% if not (admin.permission_all or admin.permission_professor) %}
          disabled
 {% endif %}
          />
@@ -26,6 +28,7 @@
         <th></th>
         <th>Name</th>
         <th>Title</th>
+        <th>Owner</th>
       </tr>
     </thead>
     <tbody>
@@ -36,6 +39,13 @@
         </td>
         <td><a href="{{ url("task", t.id) }}">{{ t.name }}</a></td>
         <td>{{ t.title }}</td>
+        <td>
+          {% if t.contest and t.contest.admin_id %}
+          Professor owned
+          {% else %}
+          All admins
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>

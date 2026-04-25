@@ -57,7 +57,7 @@ def _admin_attrs(handler: BaseHandler) -> dict:
 
     handler.get_bool(attrs, "permission_all")
     handler.get_bool(attrs, "permission_messaging")
-
+    handler.get_bool(attrs, "permission_professor")
     handler.get_bool(attrs, "enabled")
 
     return attrs

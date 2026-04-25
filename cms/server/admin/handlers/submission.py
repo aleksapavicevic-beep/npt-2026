@@ -30,6 +30,8 @@ import json
 import logging
 import difflib
 
+import tornado.web
+
 from cms.db import Dataset, File, Submission
 from cms.grading.languagemanager import safe_get_lang_filename
 from cmscommon.datetime import make_datetime
@@ -50,6 +52,8 @@ class SubmissionHandler(BaseHandler):
     def get(self, submission_id, dataset_id=None):
         submission = self.safe_get_item(Submission, submission_id)
         task = submission.task
+        if not self.can_view_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this task")
         self.contest = task.contest
 
         if dataset_id is not None:
@@ -79,6 +83,8 @@ class SubmissionFileHandler(FileHandler):
     def get(self, file_id):
         sub_file = self.safe_get_item(File, file_id)
         submission = sub_file.submission
+        if not self.can_view_task(submission.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this task")
 
         real_filename = safe_get_lang_filename(submission.language, sub_file.filename)
         digest = sub_file.digest
@@ -106,6 +112,9 @@ class SubmissionDiffHandler(BaseHandler):
             resp['message'] = f"Submission ID {missing_id} not found."
             self.write(json.dumps(resp))
             return
+
+        if not self.can_view_task(sub_old.task) or not self.can_view_task(sub_new.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this task")
 
         if sub_old.task_id == sub_new.task_id:
             files_to_compare = sub_old.task.submission_format
@@ -173,9 +182,11 @@ class SubmissionCommentHandler(BaseHandler):
     """Called when the admin comments on a submission.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, submission_id, dataset_id=None):
         submission = self.safe_get_item(Submission, submission_id)
+        if not self.can_manage_task(submission.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         try:
             attrs = {"comment": submission.comment}
@@ -197,9 +208,11 @@ class SubmissionCommentHandler(BaseHandler):
 
 class SubmissionOfficialStatusHandler(BaseHandler):
     """Called when the admin changes the official status of a submission."""
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, submission_id, dataset_id=None):
         submission = self.safe_get_item(Submission, submission_id)
+        if not self.can_manage_task(submission.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         should_make_official = self.get_argument("official", "yes") == "yes"
 

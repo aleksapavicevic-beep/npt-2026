@@ -61,6 +61,8 @@ class DatasetSubmissionsHandler(BaseHandler):
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_view_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this task")
         self.contest = task.contest
 
         submission_query = self.sql_session.query(Submission)\
@@ -88,10 +90,12 @@ class CloneDatasetHandler(BaseHandler):
     If referred by POST, this handler will create the dataset.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id_to_copy):
         dataset = self.safe_get_item(Dataset, dataset_id_to_copy)
         task = self.safe_get_item(Task, dataset.task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         try:
@@ -110,12 +114,14 @@ class CloneDatasetHandler(BaseHandler):
         self.r_params["default_description"] = description
         self.render("add_dataset.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id_to_copy):
         fallback_page = self.url("dataset", dataset_id_to_copy, "clone")
 
         dataset = self.safe_get_item(Dataset, dataset_id_to_copy)
         task = self.safe_get_item(Task, dataset.task_id)
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         task_id = task.id
 
         try:
@@ -179,10 +185,12 @@ class RenameDatasetHandler(BaseHandler):
     """Rename the descripton of a dataset.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
@@ -190,12 +198,14 @@ class RenameDatasetHandler(BaseHandler):
         self.r_params["dataset"] = dataset
         self.render("rename_dataset.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id):
         fallback_page = self.url("dataset", dataset_id, "rename")
 
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         description: str = self.get_argument("description", "")
 
@@ -221,10 +231,12 @@ class DeleteDatasetHandler(BaseHandler):
     """Delete a dataset from a task.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
@@ -232,10 +244,12 @@ class DeleteDatasetHandler(BaseHandler):
         self.r_params["dataset"] = dataset
         self.render("delete_dataset.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         self.sql_session.delete(dataset)
 
@@ -249,10 +263,12 @@ class ActivateDatasetHandler(BaseHandler):
     """Set a given dataset to be the active one for a task.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         changes = compute_changes_for_dataset(task.active_dataset, dataset)
@@ -275,10 +291,12 @@ class ActivateDatasetHandler(BaseHandler):
         self.r_params["default_notify_participations"] = notify_participations
         self.render("activate_dataset.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         task.active_dataset = dataset
 
@@ -322,9 +340,11 @@ class ToggleAutojudgeDatasetHandler(BaseHandler):
     """Toggle whether a given dataset is judged automatically or not.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
+        if not self.can_manage_task(dataset.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         dataset.autojudge = not dataset.autojudge
 
@@ -345,10 +365,12 @@ class AddManagerHandler(BaseHandler):
     """Add a manager to a dataset.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
@@ -356,12 +378,14 @@ class AddManagerHandler(BaseHandler):
         self.r_params["dataset"] = dataset
         self.render("add_manager.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id):
         fallback_page = self.url("dataset", dataset_id, "managers", "add")
 
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         manager = self.request.files["manager"][0]
         task_name = task.name
@@ -396,10 +420,12 @@ class DeleteManagerHandler(BaseHandler):
     """Delete a manager.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def delete(self, dataset_id, manager_id):
         manager = self.safe_get_item(Manager, manager_id)
         dataset = self.safe_get_item(Dataset, dataset_id)
+        if not self.can_manage_task(dataset.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         # Protect against URLs providing incompatible parameters.
         if manager.dataset is not dataset:
@@ -417,10 +443,12 @@ class AddTestcaseHandler(BaseHandler):
     """Add a testcase to a dataset.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
@@ -428,12 +456,14 @@ class AddTestcaseHandler(BaseHandler):
         self.r_params["dataset"] = dataset
         self.render("add_testcase.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id):
         fallback_page = self.url("dataset", dataset_id, "testcases", "add")
 
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         codename = self.get_argument("codename")
 
@@ -489,10 +519,12 @@ class AddTestcasesHandler(BaseHandler):
     """Add several testcases to a dataset.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
@@ -500,13 +532,15 @@ class AddTestcasesHandler(BaseHandler):
         self.r_params["dataset"] = dataset
         self.render("add_testcases.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, dataset_id):
         fallback_page = \
             self.url("dataset", dataset_id, "testcases", "add_multiple")
 
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_manage_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         try:
             archive = self.request.files["archive"][0]
@@ -552,10 +586,12 @@ class DeleteTestcaseHandler(BaseHandler):
     """Delete a testcase.
 
     """
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def delete(self, dataset_id, testcase_id):
         testcase = self.safe_get_item(Testcase, testcase_id)
         dataset = self.safe_get_item(Dataset, dataset_id)
+        if not self.can_manage_task(dataset.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this task")
 
         # Protect against URLs providing incompatible parameters.
         if dataset is not testcase.dataset:
@@ -579,6 +615,8 @@ class DownloadTestcasesHandler(BaseHandler):
     def get(self, dataset_id):
         dataset = self.safe_get_item(Dataset, dataset_id)
         task = dataset.task
+        if not self.can_view_task(task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this task")
         self.contest = task.contest
 
         self.r_params = self.render_params()
@@ -592,6 +630,8 @@ class DownloadTestcasesHandler(BaseHandler):
             self.url("dataset", dataset_id, "testcases", "download")
 
         dataset = self.safe_get_item(Dataset, dataset_id)
+        if not self.can_view_task(dataset.task):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this task")
 
         # Get zip file name, input/output file names templates,
         # or use default ones.

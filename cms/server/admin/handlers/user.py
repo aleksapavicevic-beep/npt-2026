@@ -30,6 +30,8 @@
 import csv
 import io
 
+import tornado.web
+
 from cms.db import Contest, Participation, Submission, Team, User
 from cmscommon.crypto import hash_password
 from cmscommon.datetime import make_datetime
@@ -57,7 +59,7 @@ class UserHandler(BaseHandler):
                 .all()
         self.render("user.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, user_id):
         fallback_page = self.url("user", user_id)
 
@@ -102,7 +104,7 @@ class UserListHandler(SimpleHandler("users.html")):
 
     REMOVE = "Remove"
 
-    @require_permission(BaseHandler.AUTHENTICATED)
+    @require_permission("all,professor")
     def post(self):
         user_id: str = self.get_argument("user_id")
         operation: str = self.get_argument("operation")
@@ -254,8 +256,8 @@ class TeamHandler(BaseHandler):
         self.redirect(fallback_page)
 
 
-class AddTeamHandler(SimpleHandler("add_team.html", permission_all=True)):
-    @require_permission(BaseHandler.PERMISSION_ALL)
+class AddTeamHandler(SimpleHandler("add_team.html")):
+    @require_permission("all,professor")
     def post(self):
         fallback_page = self.url("teams", "add")
 
@@ -287,7 +289,7 @@ class AddTeamHandler(SimpleHandler("add_team.html", permission_all=True)):
 
 
 class AddParticipationHandler(BaseHandler):
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, user_id):
         fallback_page = self.url("user", user_id)
 
@@ -303,6 +305,8 @@ class AddParticipationHandler(BaseHandler):
             return
 
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
 
         attrs = {}
         self.get_bool(attrs, "hidden")
@@ -360,8 +364,8 @@ class EditParticipationHandler(BaseHandler):
         # Maybe they'll want to do this again (for another contest).
         self.redirect(fallback_page)
 
-class AddUserHandler(SimpleHandler("add_user.html", permission_all=True)):
-    @require_permission(BaseHandler.PERMISSION_ALL)
+class AddUserHandler(SimpleHandler("add_user.html")):
+    @require_permission("all,professor")
     def post(self):
         fallback_page = self.url("users", "add")
 
@@ -400,9 +404,9 @@ class AddUserHandler(SimpleHandler("add_user.html", permission_all=True)):
         else:
             self.redirect(fallback_page)
 
-class ImportUsersHandler(SimpleHandler("import_users.html", permission_all=True)):
+class ImportUsersHandler(SimpleHandler("import_users.html")):
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self):
         fallback_page = self.url("users", "import")
 

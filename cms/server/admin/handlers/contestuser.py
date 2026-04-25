@@ -54,6 +54,8 @@ class ContestUsersHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, contest_id):
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_view_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
 
         self.r_params = self.render_params()
         self.r_params["contest"] = self.contest
@@ -66,9 +68,12 @@ class ContestUsersHandler(BaseHandler):
                 .all()
         self.render("contest_users.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, contest_id):
         fallback_page = self.url("contest", contest_id, "users")
+        self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
 
         try:
             user_id = self.get_argument("user_id")
@@ -98,9 +103,11 @@ class RemoveParticipationHandler(BaseHandler):
 
     """
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def get(self, contest_id, user_id):
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
         user = self.safe_get_item(User, user_id)
         participation: Participation = (
             self.sql_session.query(Participation)
@@ -120,9 +127,11 @@ class RemoveParticipationHandler(BaseHandler):
         self.r_params["contest"] = self.contest
         self.render("participation_remove.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def delete(self, contest_id, user_id):
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
         user = self.safe_get_item(User, user_id)
 
         participation: Participation = (
@@ -144,11 +153,13 @@ class RemoveParticipationHandler(BaseHandler):
 
 
 class AddContestUserHandler(BaseHandler):
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, contest_id):
         fallback_page = self.url("contest", contest_id, "users")
 
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
 
         try:
             user_id: str = self.get_argument("user_id")
@@ -181,6 +192,8 @@ class ParticipationHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, contest_id, user_id):
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_view_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to view this contest")
         participation: Participation = (
             self.sql_session.query(Participation)
             .filter(Participation.contest_id == contest_id)
@@ -202,12 +215,14 @@ class ParticipationHandler(BaseHandler):
         self.r_params["teams"] = self.sql_session.query(Team).all()
         self.render("participation.html", **self.r_params)
 
-    @require_permission(BaseHandler.PERMISSION_ALL)
+    @require_permission("all,professor")
     def post(self, contest_id, user_id):
         fallback_page = \
             self.url("contest", contest_id, "user", user_id, "edit")
 
         self.contest = self.safe_get_item(Contest, contest_id)
+        if not self.can_manage_contest(self.contest):
+            raise tornado.web.HTTPError(403, "Admin is not authorized to manage this contest")
         participation: Participation = (
             self.sql_session.query(Participation)
             .filter(Participation.contest_id == contest_id)

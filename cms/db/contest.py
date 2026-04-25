@@ -71,6 +71,15 @@ class Contest(Base):
         Unicode,
         nullable=False)
 
+    # Admin (professor) who owns this contest. If set, only that admin
+    # and admins with full permissions can modify it.
+    admin_id: int | None = Column(
+        Integer,
+        ForeignKey("admins.id",
+                   onupdate="CASCADE", ondelete="SET NULL"),
+        nullable=True,
+        index=True)
+
     # The list of language codes of the localizations that contestants
     # are allowed to use (empty means all).
     allowed_localizations: list[str] = Column(
