@@ -7,7 +7,11 @@ services:
       - "postgres-data:/var/lib/postgresql/data"
 
   devcms:
-    build: ..
+    build:
+      context: ..
+      args:
+        CMS_UID: ${CMS_UID:-1000}
+        CMS_GID: ${CMS_GID:-1000}
     depends_on:
       - "devdb"
     env_file:

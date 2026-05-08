@@ -17,6 +17,33 @@ $("select[name=task_type_{{ dataset.id }}]").change(function() {
 
 {% endblock js_init %}
 
+{% block js %}
+function resetAiGradingRuleRow(row) {
+    row.find("input[type=text], input[type=number], textarea").val("");
+}
+
+function addAiGradingRuleRow() {
+    var firstRow = $("#ai-grading-rules-body tr:first");
+    if (firstRow.length === 0) {
+        return;
+    }
+    var clonedRow = firstRow.clone();
+    resetAiGradingRuleRow(clonedRow);
+    $("#ai-grading-rules-body").append(clonedRow);
+}
+
+$(document).on("click", ".ai-grading-remove-rule", function(event) {
+    event.preventDefault();
+    var row = $(this).closest("tr");
+    var rows = $("#ai-grading-rules-body tr");
+    if (rows.length <= 1) {
+        resetAiGradingRuleRow(row);
+        return;
+    }
+    row.remove();
+});
+{% endblock js %}
+
 {% block core %}
 
 <div class="core_title">
@@ -108,10 +135,10 @@ $("select[name=task_type_{{ dataset.id }}]").change(function() {
 {% endif %}
         </td>
         <td>
-          {% if task.attachments|length == 0 %}
+          {% if task.public_attachments|length == 0 %}
             No attachments.
           {% else %}
-            {% for attachment in task.attachments.values() %}
+            {% for attachment in task.public_attachments.values() %}
               <div class="attachment">
                 <a href="{{ url("file", attachment.digest, attachment.filename) }}">{{ attachment.filename }}</a>
                 - <a onclick="CMS.AWSUtils.ajax_delete('{{ url("task", task.id, "attachment", attachment.id) }}'); ">Delete</a>
@@ -119,11 +146,7 @@ $("select[name=task_type_{{ dataset.id }}]").change(function() {
             {% endfor %}
           {% endif %}
           <div style="margin-top: 8px;">
-            {% if ai_grading_rules_filename in task.attachments %}
-              AI requirement grading is enabled through <code>{{ ai_grading_rules_filename }}</code>.
-            {% else %}
-              Upload a hidden attachment named <code>{{ ai_grading_rules_filename }}</code> to enable AI requirement grading for this task.
-            {% endif %}
+            Hidden AI grading rules are managed in the dedicated AI Grading section below.
           </div>
         </td>
       </tr>
@@ -463,6 +486,9 @@ $("select[name=task_type_{{ dataset.id }}]").change(function() {
       <a href="{{ url("dataset", dataset.id, "testcases", "add_multiple") }}">Add multiple testcases</a>
 {% endif %}
       <a href="{{ url("dataset", dataset.id, "testcases", "download") }}">Download all testcases</a>
+{% if admin.permission_all %}
+      <a href="{{ url("dataset", dataset.id, "testcases", "generate_ai") }}">Generate AI tests</a>
+{% endif %}
       <table class="bordered" style="text-align:center">
         <thead>
           <tr>
@@ -500,6 +526,125 @@ $("select[name=task_type_{{ dataset.id }}]").change(function() {
   </div>
   {% endfor %}
   </div>
+  <h2 id="title_ai_grading" class="toggling_on">AI Grading</h2>
+  <div id="ai_grading">
+    <table>
+      <tr><td colspan=2><h2>AI grading configuration</h2></td></tr>
+      <tr>
+        <td>
+          <span class="info" title="Enable or disable the saved AI grading rules for this task. The rules remain stored even while disabled."></span>
+          Enable AI grading
+        </td>
+        <td>
+          <label>
+            <input type="checkbox" name="enabled" value="1" {% if ai_grading_form.enabled %}checked{% endif %} />
+            Apply saved AI grading penalties after regular scoring.
+          </label>
+        </td>
+      </tr>
+      <tr>
+        <td>
+          <span class="info" title="Optional extra context that is sent together with each rule when AI grading evaluates a submission."></span>
+          Problem context
+        </td>
+        <td>
+          <textarea name="problem_context" rows="5" cols="80">{{ ai_grading_form.problem_context }}</textarea>
+          <div style="margin-top: 6px;">
+            {% if ai_grading_form.has_saved_config %}
+              Saved in hidden attachment <code>{{ ai_grading_rules_filename }}</code>.
+            {% else %}
+              No saved AI grading configuration yet. You can fill the form manually or generate rules from the statement.
+            {% endif %}
+          </div>
+          {% if ai_grading_error %}
+          <div style="margin-top: 6px; color: #b30000;">
+            Stored configuration could not be loaded: {{ ai_grading_error }}
+          </div>
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <td>
+          <span class="info" title="Control whether contestants can see AI grading details in the submission details page on Contest Web Server."></span>
+          Hide AI summary from contestants
+        </td>
+        <td>
+          <label>
+            <input type="checkbox" name="hide_summary_from_students" value="1" {% if ai_grading_form.hide_summary_from_students %}checked{% endif %} />
+            When checked, contestants cannot see the AI Requirement Check table.
+          </label>
+        </td>
+      </tr>
+      <tr>
+        <td>
+          <span class="info" title="How to combine penalties when multiple AI grading rules fail for the same submission."></span>
+          Combine penalties
+        </td>
+        <td>
+          <select name="combine_penalties">
+            <option value="product" {% if ai_grading_form.combine_penalties == "product" %}selected{% endif %}>Product</option>
+            <option value="minimum" {% if ai_grading_form.combine_penalties == "minimum" %}selected{% endif %}>Minimum</option>
+          </select>
+        </td>
+      </tr>
+      <tr>
+        <td style="vertical-align: top;">
+          <span class="info" title="Rules can be generated from the task statement or entered manually."></span>
+          Rules
+        </td>
+        <td>
+          <table class="bordered" style="width: 100%;">
+            <thead>
+              <tr>
+                <th style="width: 18%;">Name</th>
+                <th style="width: 42%;">Requirement</th>
+                <th style="width: 14%;">Penalty multiplier</th>
+                <th style="width: 18%;">Languages</th>
+                <th style="width: 8%;">Ops</th>
+              </tr>
+            </thead>
+            <tbody id="ai-grading-rules-body">
+            {% for rule in ai_grading_form.rules %}
+              <tr>
+                <td>
+                  <input type="text" name="ai_rule_name" value="{{ rule.name }}" style="width: 95%;" />
+                </td>
+                <td>
+                  <textarea name="ai_rule_requirement" rows="3" style="width: 98%;">{{ rule.requirement }}</textarea>
+                </td>
+                <td>
+                  <input type="number" name="ai_rule_penalty_multiplier" min="0" max="1" step="0.01" placeholder="0.5" value="{{ rule.penalty_multiplier }}" style="width: 90%;" />
+                </td>
+                <td>
+                  <input type="text" name="ai_rule_languages" value="{{ rule.languages }}" placeholder="Python 3 / CPython, C11 / gcc" style="width: 95%;" />
+                </td>
+                <td style="text-align: center;">
+                  <a href="#" class="ai-grading-remove-rule">Remove</a>
+                </td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          <div style="margin-top: 8px;">
+            <button type="button" id="add-ai-grading-rule" onclick="addAiGradingRuleRow();">Add rule</button>
+          </div>
+          <div style="margin-top: 8px;">
+            <input type="submit"
+                   name="ai_grading_action"
+                   value="Generate from statement"
+            {% if not admin.permission_all %}
+                   disabled
+            {% endif %}
+                   />
+          </div>
+          <div style="margin-top: 8px;">
+            <code>Generate from statement</code> fills this section from the current statement. The generated values are saved only when you click <code>Update</code>.
+          </div>
+        </td>
+      </tr>
+    </table>
+    <div class="hr"></div>
+  </div>
   <input type="submit"
 {% if not admin.permission_all %}
          disabled
@@ -507,6 +652,7 @@ $("select[name=task_type_{{ dataset.id }}]").change(function() {
          value="Update" />
   <input type="reset" value="Reset" />
 </form>
+
 <form action="{{ url("tasks") }}" method="POST" style="display:inline;">
     {{ xsrf_form_html|safe }}
     <input type="hidden" name="task_id" value="{{ task.id }}"/>
