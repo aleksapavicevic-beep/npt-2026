@@ -16,6 +16,12 @@ The first of the four well-tested score types, Sum, is the simplest you can imag
 
 Also like task types, the behavior of score types is configurable from the task's page in AdminWebServer.
 
+.. note::
+
+    AI grading is not a score type. It is an optional post-scoring check that
+    can apply requirement-based penalties after the configured score type has
+    computed the regular score. See :doc:`AI integration` for more information.
+
 
 .. _scoretypes_sum:
 

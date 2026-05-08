@@ -57,6 +57,10 @@ There are two configuration files, one for CMS itself and one for the rankings. 
 
 * :file:`cms_ranking.toml` is not necessarily meant to be the same on each server that will host a ranking, since it just controls settings relevant for one single server. The addresses and log-in information of each ranking must be the same as the ones found in :file:`cms.toml`.
 
+Optional AI features are configured through :file:`cms.toml` and, depending on
+the provider, environment variables such as ``OPENAI_API_KEY`` or
+``HUGGINGFACE_API_KEY``. See :doc:`AI integration` for the supported AI setup.
+
 These files are a pretty good starting point if you want to try CMS. There are some mandatory changes to do though:
 
 * you must change the connection string given in ``database``; this usually means to change username, password and database with the ones you chose before;

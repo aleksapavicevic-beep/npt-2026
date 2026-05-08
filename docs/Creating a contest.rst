@@ -8,6 +8,10 @@ The most immediate (but often less practical) way to create a contest in CMS is 
 
 After that, you can connect to the server using the address and port specified in :file:`cms.toml`; by default, http://localhost:8889/. Here, you can create a contest clicking on the link in the left column. After this, you must similarly add tasks and users.
 
+If AI support is configured, the admin interface can also help create an
+initial task draft from a natural-language problem description. See
+:doc:`AI integration` for the AI-assisted task generation workflow.
+
 Since the details of contests, tasks and users usually live somewhere in the filesystem, it is more practical to use an importer to create them in CMS automatically.
 
 

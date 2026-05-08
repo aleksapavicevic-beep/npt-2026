@@ -49,6 +49,10 @@ the feedback mode configured for the task. More precisely:
 
 Tokens were introduced to provide contestants with limited access to the detailed results of their submissions on the private testcases as well. If a contestant uses a token on a submission, then they will be able to see its result on all testcases, and the global score.
 
+Tasks that use AI grading can additionally control whether contestants see the
+AI requirement-check summary in the submission details. See :doc:`AI
+integration` for the AI grading workflow and its visibility option.
+
 
 .. _configuringacontest_tokens:
 
