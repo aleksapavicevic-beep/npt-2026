@@ -6,56 +6,110 @@
   <h1>Generate task from description</h1>
 </div>
 
-<details class="info_box" style="margin-bottom: 16px;">
-  <summary style="cursor: pointer; font-weight: bold;">How to use</summary>
+<details class="form_group" style="margin-bottom: 20px;">
+  <summary><strong>How to use this page</strong></summary>
   <div style="margin-top: 10px;">
     <p>
-      First, enter a problem description in the input field
-      (for example: <em>"check if a number is odd"</em>).
-      Then click <strong>Play</strong> to generate test inputs for that problem.
+      This page helps you generate a programming task from a natural language description.
     </p>
-
+    <ol>
+      <li>
+        Enter a unique <strong>Task internal name</strong> using lowercase letters and underscores, for example:
+        <code>odd_number</code>.
+      </li>
+      <li>
+        Optionally enter a <strong>Task title</strong>. If left empty, the internal name will be used.
+      </li>
+      <li>
+        Choose the <strong>programming language</strong> in which the task should be solved (C, C++, Java or Python).
+      </li>
+      <li>
+        In the large text area, describe the problem clearly. You can describe tasks with integers, arrays,
+        matrices, strings, characters, or mixed input formats.
+      </li>
+      <li>
+        Click <strong>Generate input generator and solution</strong> to let the AI generate:
+        <ul>
+          <li>an input generator</li>
+          <li>a reference solution</li>
+        </ul>
+      </li>
+      <li>
+        After generation, choose how many preview examples you want in <strong>Number of examples</strong>.
+      </li>
+      <li>
+        Click <strong>Play</strong> to preview generated input/output examples without creating the task yet.
+      </li>
+      <li>
+        If everything looks correct, click <strong>Create task</strong> to save the task.
+      </li>
+    </ol>
     <p>
-      Optionally, you can click <strong>Generate examples and solution</strong>
-      to see the expected outputs and a sample solution.
-    </p>
-
-    <p>
-      After that, remove the problem description from the input field and paste
-      your code instead.
-    </p>
-
-    <p>
-      Finally, click <strong>Run user code</strong>. The system will run your
-      program on the generated inputs and compare your output with the AI output
-      in a table.
-    </p>
-
-    <p>
-      <strong>Important:</strong> You must click <strong>Play</strong> first to
-      generate test cases. If you skip this step,
-      <strong>Run user code</strong> will not work properly.
+      Tip: write the statement as clearly as possible, including input format, output format, constraints,
+      and any special rules so the generated code matches the task better.
     </p>
   </div>
 </details>
+
+<style>
+  .code-editor-wrapper {
+    margin-top: 6px;
+  }
+
+  .CodeMirror {
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    height: auto;
+    min-height: 320px;
+    font-size: 14px;
+  }
+
+  .CodeMirror-scroll {
+    min-height: 320px;
+  }
+
+  .editor-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+
+  .editor-language-note {
+    font-size: 12px;
+    color: #666;
+  }
+</style>
 
 <form action="{{ url("tasks", "generate") }}" method="POST">
   {{ xsrf_form_html|safe }}
 
   <div class="form_group">
-    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem or paste user code here...">{{ prompt|default('') }}</textarea>
+    <label for="task_name">Task internal name (unique)</label>
+    <input id="task_name" name="task_name" type="text" required placeholder="lowercase, no spaces (use _), e.g. odd_number" style="width: 100%; max-width: 300px;" value="{{ task_name|default('') }}" />
   </div>
 
-  {% if ai_result and ai_result.tests %}
-    {% for test in ai_result.tests %}
-      <input type="hidden" name="existing_input" value="{{ test.input|e }}" />
-    {% endfor %}
-  {% endif %}
-  
   <div class="form_group">
-    <button type="submit" name="action" value="play">Play</button>
-    <button type="submit" name="action" value="generate_all">Generate examples and solution</button>
-    <button type="submit" name="action" value="run_user_code">Run user code</button>
+    <label for="title">Task title</label>
+    <input id="title" name="title" type="text" placeholder="optional - if empty, internal name will be used" style="width: 300px;" value="{{ title|default('') }}" />
+  </div>
+
+  <div class="form_group">
+    <label for="language">Programming language</label>
+    <select id="language" name="language" style="width: 220px;">
+      <option value="c" {% if language|default('c') == 'c' %}selected{% endif %}>C</option>
+      <option value="cpp" {% if language == 'cpp' %}selected{% endif %}>C++</option>
+      <option value="python" {% if language == 'python' %}selected{% endif %}>Python</option>
+      <option value="java" {% if language == 'java' %}selected{% endif %}>Java</option>
+    </select>
+  </div>
+
+  <div class="form_group">
+    <textarea id="prompt" name="prompt" rows="16" cols="80" required placeholder="Describe the problem, example: Check if a number is even">{{ prompt|default('') }}</textarea>
+  </div>
+
+  <div class="form_group">
+    <button type="submit" name="action" value="generate_all">Generate input generator and solution</button>
   </div>
 </form>
 
@@ -77,98 +131,97 @@
     </div>
   {% endif %}
 
-  {% if ai_result.tests %}
-    <h3>Test cases</h3>
-    <table class="bordered">
-      <thead>
-        <tr>
-          <th>Input</th>
-          {% if ai_result.show_outputs %}
-            <th>Output</th>
-          {% endif %}
-        </tr>
-      </thead>
-      <tbody>
-      {% for test in ai_result.tests %}
-        <tr>
-          <td><pre>{{ test.input }}</pre></td>
-          {% if ai_result.show_outputs %}
-            <td><pre>{{ test.output }}</pre></td>
-          {% endif %}
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  {% endif %}
-
-  {% if ai_result.solution %}
-    <h3>Sample solution</h3>
-    <pre>{{ ai_result.solution }}</pre>
-  {% endif %}
-
-  {% if compile_error %}
-    <h3>Compilation / runtime error</h3>
-    <pre>{{ compile_error }}</pre>
-  {% endif %}
-
-  {% if comparison_rows %}
-    <h3>User output vs AI output</h3>
-    <table class="bordered">
-      <thead>
-        <tr>
-          <th>Input</th>
-          <th>User output</th>
-          <th>AI output</th>
-          <th>Match</th>
-        </tr>
-      </thead>
-      <tbody>
-      {% for row in comparison_rows %}
-        <tr>
-          <td><pre>{{ row.input }}</pre></td>
-          <td><pre>{{ row.user_output }}</pre></td>
-          <td><pre>{{ row.ai_output }}</pre></td>
-          <td>
-            {% if row.matches %}
-              Yes
-            {% else %}
-              No
-            {% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  {% endif %}
-
   {% if ai_result.can_create_task %}
-    <h3>Create a new task from this output</h3>
     <form action="{{ url("tasks", "generate") }}" method="POST">
       {{ xsrf_form_html|safe }}
-      <input type="hidden" name="action" value="create_task" />
+
+      <input type="hidden" name="task_name" value="{{ task_name }}" />
+      <input type="hidden" name="title" value="{{ title }}" />
+      <input type="hidden" name="language" value="{{ language|default('c') }}" />
       <textarea name="prompt" hidden>{{ prompt|e }}</textarea>
 
-      {% if ai_result.tests %}
-        {% for test in ai_result.tests %}
-          <input type="hidden" name="existing_input" value="{{ test.input|e }}" />
-        {% endfor %}
+      {% if ai_result.input_generator %}
+        <div class="form_group">
+          <div class="editor-label-row">
+            <h3 style="margin: 0;">Input generator</h3>
+            <span class="editor-language-note">Editor view</span>
+          </div>
+          <div class="code-editor-wrapper">
+            <textarea id="input_generator" name="input_generator" rows="14" cols="100">{{ ai_result.input_generator }}</textarea>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if ai_result.solution %}
+        <div class="form_group">
+          <div class="editor-label-row">
+            <h3 style="margin: 0;">Solution</h3>
+            <span class="editor-language-note">Editor view</span>
+          </div>
+          <div class="code-editor-wrapper">
+            <textarea id="solution" name="solution" rows="18" cols="100">{{ ai_result.solution }}</textarea>
+          </div>
+        </div>
       {% endif %}
 
       <div class="form_group">
-        <label for="task_name">Task internal name (unique)</label>
-        <input id="task_name" name="task_name" type="text" required />
+        <label for="num_examples">Number of examples</label>
+        <input
+          id="num_examples"
+          name="num_examples"
+          type="number"
+          min="1"
+          max="10"
+          value="{{ num_examples|default(3) }}"
+          style="width: 100px;"
+        />
       </div>
 
-      <div class="form_group">
-        <label for="title">Task title</label>
-        <input id="title" name="title" type="text" />
-        <div class="hint">If blank, the internal name will be used.</div>
-      </div>
+      {% if preview_rows %}
+        <h3>Generated examples preview</h3>
+        {% for row in preview_rows %}
+          <textarea name="preview_input" hidden>{{ row.input }}</textarea>
+          <textarea name="preview_output" hidden>{{ row.output }}</textarea>
+          <input type="hidden" name="preview_seed" value="{{ row.get('seed', '') }}" />
+        {% endfor %}
+        <table class="bordered">
+          <thead>
+            <tr>
+              <th>Input</th>
+              <th>Output</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview_rows %}
+              <tr>
+                <td><pre>{{ row.input }}</pre></td>
+                <td><pre>{{ row.output }}</pre></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% endif %}
+
+      {% if generator_error %}
+        <h3>Execution error</h3>
+        <pre>{{ generator_error }}</pre>
+      {% endif %}
 
       <div class="form_group">
-        <input type="submit" value="Create task" />
+        <button type="submit" name="action" value="play">Play</button>
+        <button type="submit" name="action" value="create_task">Create task</button>
       </div>
     </form>
+  {% else %}
+    {% if ai_result.input_generator %}
+      <h3>Input generator</h3>
+      <pre>{{ ai_result.input_generator }}</pre>
+    {% endif %}
+
+    {% if ai_result.solution %}
+      <h3>Solution</h3>
+      <pre>{{ ai_result.solution }}</pre>
+    {% endif %}
   {% endif %}
 
   {% if ai_result.raw %}
@@ -176,5 +229,50 @@
     <pre>{{ ai_result.raw }}</pre>
   {% endif %}
 {% endif %}
+
+<script>
+  function getCodeMirrorMode(languageValue) {
+    if (languageValue === "python") return "python";
+    if (languageValue === "java") return "text/x-java";
+    if (languageValue === "cpp") return "text/x-c++src";
+    return "text/x-csrc";
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    if (typeof CodeMirror === "undefined") return;
+
+    var selectedLanguage = "{{ language|default('c') }}";
+    var mode = getCodeMirrorMode(selectedLanguage);
+
+    var inputGeneratorTextarea = document.getElementById("input_generator");
+    var solutionTextarea = document.getElementById("solution");
+
+    if (inputGeneratorTextarea) {
+      CodeMirror.fromTextArea(inputGeneratorTextarea, {
+        lineNumbers: true,
+        mode: mode,
+        theme: "dracula",
+        indentUnit: 4,
+        tabSize: 4,
+        lineWrapping: false,
+        matchBrackets: true,
+        autoCloseBrackets: true
+      });
+    }
+
+    if (solutionTextarea) {
+      CodeMirror.fromTextArea(solutionTextarea, {
+        lineNumbers: true,
+        mode: mode,
+        theme: "dracula",
+        indentUnit: 4,
+        tabSize: 4,
+        lineWrapping: false,
+        matchBrackets: true,
+        autoCloseBrackets: true
+      });
+    }
+  });
+</script>
 
 {% endblock core %}

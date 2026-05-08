@@ -84,6 +84,7 @@ from .submission import \
 from .task import \
     AddTaskHandler, \
     GenerateTaskFromTextHandler, \
+    GenerateDatasetAITestcasesHandler, \
     TaskHandler, \
     AddDatasetHandler, \
     AddStatementHandler, \
@@ -191,6 +192,7 @@ HANDLERS = [
     (r"/dataset/([0-9]+)/manager/([0-9]+)/delete", DeleteManagerHandler),
     (r"/dataset/([0-9]+)/testcases/add", AddTestcaseHandler),
     (r"/dataset/([0-9]+)/testcases/add_multiple", AddTestcasesHandler),
+    (r"/dataset/([0-9]+)/testcases/generate_ai", GenerateDatasetAITestcasesHandler),
     (r"/dataset/([0-9]+)/testcase/([0-9]+)/delete", DeleteTestcaseHandler),
     (r"/dataset/([0-9]+)/testcases/download", DownloadTestcasesHandler),
 

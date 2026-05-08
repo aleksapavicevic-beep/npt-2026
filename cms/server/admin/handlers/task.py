@@ -25,94 +25,557 @@
 
 """Task-related handlers for AWS."""
 
+import json
 import logging
+import re
 import traceback
-import os
-import tempfile
-import subprocess
 
 import collections
 try:
     collections.MutableMapping
 except Exception:
-    # Monkey-patch: Tornado 4.5.3 does not work on Python 3.11 by default
     collections.MutableMapping = collections.abc.MutableMapping
 
 import tornado.web
 
 import cms.ai as cms_ai
-from cms.ai_grading import AI_GRADING_RULES_FILENAME
+from cms.ai_grading import (
+    AI_GRADING_RULES_FILENAME,
+    extract_task_statement_text,
+    infer_task_ai_grading_payload_from_statement,
+    load_task_ai_grading_payload,
+    normalize_ai_grading_payload,
+)
 from cms.db import Attachment, Dataset, Session, Statement, Submission, Task, Testcase
 from cmscommon.datetime import make_datetime
 from .base import BaseHandler, SimpleHandler, require_permission
+from ..code_runner import run_generator_and_solution_multiple
+from ..pdf_utils import text_to_pdf_bytes
 
 logger = logging.getLogger(__name__)
 
 
-def run_c_code_on_input(source_code, input_text):
-    with tempfile.TemporaryDirectory() as tmpdir:
-        source_path = os.path.join(tmpdir, "main.c")
-        binary_path = os.path.join(tmpdir, "main")
+def _normalize_generation_language(language):
+    if not language:
+        return "c"
 
-        with open(source_path, "w", encoding="utf-8") as f:
-            f.write(source_code)
+    normalized = language.strip().lower()
 
-        try:
-            compile_result = subprocess.run(
-                ["gcc", source_path, "-O2", "-std=c11", "-o", binary_path],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=10,
+    aliases = {
+        "c++": "cpp",
+        "cc": "cpp",
+        "cxx": "cpp",
+        "py": "python",
+    }
+
+    if normalized in aliases:
+        return aliases[normalized]
+
+    if normalized in ("c", "cpp", "python", "java"):
+        return normalized
+
+    return "c"
+
+
+def _language_label(language):
+    normalized = _normalize_generation_language(language)
+
+    labels = {
+        "c": "C",
+        "cpp": "C++",
+        "python": "Python",
+        "java": "Java",
+    }
+
+    return labels.get(normalized, "C")
+
+
+def _generated_statement_language():
+    return "en"
+
+
+def _extract_possible_constraints_hint(prompt):
+    lines = [line.strip() for line in prompt.splitlines() if line.strip()]
+    constraint_like = []
+
+    patterns = [
+        r"<=",
+        r">=",
+        r"\bconstraint\b",
+        r"\bconstraints\b",
+        r"\bat most\b",
+        r"\bat least\b",
+        r"\bbetween\b",
+        r"\bup to\b",
+        r"\bno more than\b",
+        r"\blength\b",
+        r"\bsize\b",
+        r"\bcharacters?\b",
+        r"\bstring\b",
+        r"\barray\b",
+        r"\bmatrix\b",
+        r"\bgraph\b",
+        r"\btree\b",
+        r"\bnode\b",
+        r"\bvertex\b",
+        r"\bedge\b",
+        r"\b1e[0-9]+\b",
+        r"\b10\^[0-9]+\b",
+        r"\b[a-z]\s*≤\s*[a-z0-9]+\s*≤\s*[a-z0-9]+\b",
+    ]
+
+    for line in lines:
+        lowered = line.lower()
+        if any(re.search(pattern, lowered) for pattern in patterns):
+            constraint_like.append(line)
+
+    if not constraint_like:
+        return ""
+
+    constraint_like = constraint_like[:12]
+
+    return (
+        "Possible constraints and format hints extracted from the statement:\n- "
+        + "\n- ".join(constraint_like)
+    )
+
+
+def _build_generation_context(prompt, language):
+    language_name = _language_label(language)
+    constraints_hint = _extract_possible_constraints_hint(prompt)
+
+    parts = [
+        f"Preferred implementation language: {language_name}.",
+    ]
+
+    if constraints_hint:
+        parts.append(constraints_hint)
+
+    parts.extend(
+        [
+            "Problem description:",
+            prompt,
+        ]
+    )
+    return "\n\n".join(parts)
+
+
+def _build_solution_generation_prompt(prompt, language):
+    return "\n\n".join(
+        [
+            _build_generation_context(prompt, language),
+            "Task: Write the complete reference solution for this programming problem.",
+            "Requirements:",
+            "- Return only the complete source file.",
+            "- The program must be correct and compilable.",
+            "- Prefer a clear, straightforward, beginner-friendly implementation.",
+        ]
+    )
+
+
+def _build_input_generator_prompt(prompt, language, solution):
+    return "\n\n".join(
+        [
+            _build_generation_context(prompt, language),
+            "Reference solution for alignment:",
+            solution,
+            "Task: Write a complete input generator for this problem.",
+            "Requirements:",
+            "- Return only the complete source file.",
+            "- Output exactly one valid test case per run.",
+            "- Strictly follow the problem input format and constraints.",
+            "- Different seeds should usually produce different valid inputs.",
+            "- Read the seed from argv[1] if available; otherwise from environment variable CMS_GENERATION_SEED if available; otherwise fall back to current time.",
+            "- Generate varied but realistic valid inputs, including edge cases across different seeds.",
+            "- If constraints are missing or ambiguous, prefer conservative, preview-safe limits.",
+            "- Ensure the provided reference solution can process generated inputs quickly and print the result comfortably during preview.",
+            "- Avoid pathological inputs that would cause enormous integers, extremely long outputs, excessive memory usage, excessive runtime, or recursion-depth problems unless the statement explicitly requires them.",
+            "- For tasks involving Fibonacci, factorials, exponentiation, combinatorics, counting DP, or any sequence whose values grow very quickly, keep generated parameters small unless explicit constraints justify larger values.",
+        ]
+    )
+
+
+def _build_input_generator_repair_prompt(
+    prompt,
+    language,
+    solution,
+    previous_generator,
+    failure_output,
+):
+    return "\n\n".join(
+        [
+            _build_generation_context(prompt, language),
+            "Reference solution for alignment:",
+            solution,
+            "Previous generator that needs revision:",
+            previous_generator,
+            "Observed preview failure:",
+            failure_output or "The generator did not consistently produce preview-safe valid test cases.",
+            "Task: Rewrite the entire input generator so it keeps the same input format but produces varied, valid, preview-safe cases.",
+            "Requirements:",
+            "- Return only the complete source file.",
+            "- Output exactly one valid test case per run.",
+            "- Preserve the required input format.",
+            "- Keep edge cases and variation, but tighten ranges or structure when needed so the reference solution runs comfortably during preview.",
+            "- If the task has fast-growing values or outputs, prefer small conservative parameters unless the statement explicitly requires large ones.",
+            "- Read the seed from argv[1] if available; otherwise from environment variable CMS_GENERATION_SEED if available; otherwise fall back to current time.",
+            "- Make different seeds usually produce different valid inputs.",
+        ]
+    )
+
+
+def _preview_failure_looks_generator_related(run_result):
+    failed_part = run_result.get("failed_part", "")
+    stage = run_result.get("stage", "")
+    output = (run_result.get("output", "") or "").lower()
+
+    if failed_part == "generator":
+        return True
+
+    if failed_part == "solution" and stage == "run":
+        markers = (
+            "timed out",
+            "exceeds the limit",
+            "int string conversion",
+            "maximum recursion depth exceeded",
+            "memoryerror",
+            "out of memory",
+            "overflowerror",
+        )
+        return any(marker in output for marker in markers)
+
+    return False
+
+
+def _read_preview_rows_from_request(handler):
+    inputs = handler.get_arguments("preview_input")
+    outputs = handler.get_arguments("preview_output")
+    seeds = handler.get_arguments("preview_seed")
+
+    rows = []
+    rows_count = max(len(inputs), len(outputs), len(seeds))
+    for index in range(rows_count):
+        input_text = inputs[index] if index < len(inputs) else ""
+        output_text = outputs[index] if index < len(outputs) else ""
+        seed = seeds[index] if index < len(seeds) else ""
+
+        if not input_text and not output_text:
+            continue
+
+        rows.append(
+            {
+                "input": input_text,
+                "output": output_text,
+                "seed": seed,
+            }
+        )
+
+    return rows
+
+
+def _store_generated_testcases(handler, task, dataset, preview_rows):
+    existing_codenames = set(dataset.testcases.keys())
+    next_index = 1
+    saved_count = 0
+    for row in preview_rows:
+        input_text = row.get("input", "")
+        output_text = row.get("output", "")
+        if input_text == "" and output_text == "":
+            continue
+
+        while True:
+            codename = "generated_%03d" % next_index
+            next_index += 1
+            if codename not in existing_codenames:
+                existing_codenames.add(codename)
+                break
+
+        input_digest = handler.service.file_cacher.put_file_content(
+            input_text.encode("utf-8"),
+            "Generated testcase input %s for task %s" % (codename, task.name),
+        )
+        output_digest = handler.service.file_cacher.put_file_content(
+            output_text.encode("utf-8"),
+            "Generated testcase output %s for task %s" % (codename, task.name),
+        )
+        handler.sql_session.add(
+            Testcase(
+                codename=codename,
+                public=False,
+                input=input_digest,
+                output=output_digest,
+                dataset=dataset,
             )
-        except Exception as error:
-            return {
-                "ok": False,
-                "stage": "compile",
-                "output": str(error),
-            }
+        )
+        saved_count += 1
 
-        if compile_result.returncode != 0:
-            return {
-                "ok": False,
-                "stage": "compile",
-                "output": compile_result.stderr,
-            }
+    return saved_count
 
-        try:
-            run_result = subprocess.run(
-                [binary_path],
-                input=input_text,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=2,
+
+def _generate_ai_testcases_from_statement(handler, task, num_examples=3, language="c"):
+    prompt = extract_task_statement_text(task, handler.service.file_cacher)
+    if not prompt:
+        raise ValueError("No readable statement text was found for this task.")
+
+    language = _normalize_generation_language(language)
+
+    solution_result = cms_ai.generate_code_from_prompt(
+        _build_solution_generation_prompt(prompt, language),
+        "solution",
+    )
+    solution_code = solution_result.get("solution", "")
+    if not solution_code.strip():
+        raise cms_ai.AIError("AI response did not contain a valid solution.")
+
+    generator_result = cms_ai.generate_code_from_prompt(
+        _build_input_generator_prompt(
+            prompt,
+            language,
+            solution_code,
+        ),
+        "input_generator",
+    )
+    generator_code = generator_result.get("input_generator", "")
+    if not generator_code.strip():
+        raise cms_ai.AIError("AI response did not contain a valid input generator.")
+
+    for _ in range(2):
+        preview_check = run_generator_and_solution_multiple(
+            generator_code,
+            solution_code,
+            1,
+            language,
+        )
+        if preview_check["ok"]:
+            break
+
+        if not _preview_failure_looks_generator_related(preview_check):
+            break
+
+        repaired_generator_result = cms_ai.generate_code_from_prompt(
+            _build_input_generator_repair_prompt(
+                prompt,
+                language,
+                solution_code,
+                generator_code,
+                preview_check.get("output", ""),
+            ),
+            "input_generator",
+        )
+        repaired_generator_code = repaired_generator_result.get("input_generator", "")
+        if not repaired_generator_code.strip():
+            break
+
+        if repaired_generator_code.strip() == generator_code.strip():
+            break
+
+        generator_result = repaired_generator_result
+        generator_code = repaired_generator_code
+
+    run_result = run_generator_and_solution_multiple(
+        generator_code,
+        solution_code,
+        num_examples,
+        language,
+    )
+
+    preview_rows = run_result.get("preview_rows", [])
+    if not run_result["ok"] and len(preview_rows) == 0:
+        raise cms_ai.AIError(
+            run_result.get(
+                "output",
+                "Could not generate preview testcases from the task statement.",
             )
-        except subprocess.TimeoutExpired:
-            return {
-                "ok": False,
-                "stage": "run",
-                "output": "Execution timed out.",
-            }
-        except Exception as error:
-            return {
-                "ok": False,
-                "stage": "run",
-                "output": str(error),
-            }
+        )
 
-        if run_result.returncode != 0:
-            return {
-                "ok": False,
-                "stage": "run",
-                "output": run_result.stderr,
-            }
+    return preview_rows
 
-        return {
-            "ok": True,
-            "stage": "done",
-            "output": run_result.stdout,
+
+def _empty_ai_grading_rule_form() -> dict:
+    return {
+        "name": "",
+        "requirement": "",
+        "penalty_multiplier": "",
+        "languages": "",
+    }
+
+
+def _empty_ai_grading_form() -> dict:
+    return {
+        "enabled": False,
+        "hide_summary_from_students": False,
+        "problem_context": "",
+        "combine_penalties": "product",
+        "rules": [_empty_ai_grading_rule_form()],
+        "has_saved_config": False,
+    }
+
+
+def _payload_to_ai_grading_form(payload: dict | None) -> dict:
+    if payload is None:
+        return _empty_ai_grading_form()
+
+    rules = [
+        {
+            "name": str(rule.get("name", "")).strip(),
+            "requirement": str(rule.get("requirement", "")).strip(),
+            "penalty_multiplier": (
+                ""
+                if rule.get("penalty_multiplier") in (None, "")
+                else str(rule.get("penalty_multiplier"))
+            ),
+            "languages": ", ".join(rule.get("languages", [])),
         }
+        for rule in payload.get("rules", [])
+    ]
+
+    return {
+        "enabled": bool(payload.get("enabled", True)),
+        "hide_summary_from_students": not bool(
+            payload.get("show_summary_to_students", True)
+        ),
+        "problem_context": str(payload.get("problem_context", "")).strip(),
+        "combine_penalties": str(payload.get("combine_penalties", "product")).strip().lower(),
+        "rules": rules or [_empty_ai_grading_rule_form()],
+        "has_saved_config": True,
+    }
+
+
+def _read_ai_grading_form_from_request(handler: BaseHandler) -> dict:
+    names = handler.get_arguments("ai_rule_name")
+    requirements = handler.get_arguments("ai_rule_requirement")
+    penalty_multipliers = handler.get_arguments("ai_rule_penalty_multiplier")
+    languages = handler.get_arguments("ai_rule_languages")
+
+    rules_count = max(
+        len(names),
+        len(requirements),
+        len(penalty_multipliers),
+        len(languages),
+        1,
+    )
+
+    rules = []
+    for index in range(rules_count):
+        rules.append(
+            {
+                "name": names[index].strip() if index < len(names) else "",
+                "requirement": (
+                    requirements[index].strip() if index < len(requirements) else ""
+                ),
+                "penalty_multiplier": (
+                    penalty_multipliers[index].strip()
+                    if index < len(penalty_multipliers)
+                    else ""
+                ),
+                "languages": languages[index].strip() if index < len(languages) else "",
+            }
+        )
+
+    return {
+        "enabled": "enabled" in handler.request.arguments,
+        "hide_summary_from_students": (
+            "hide_summary_from_students" in handler.request.arguments
+        ),
+        "problem_context": handler.get_argument("problem_context", "").strip(),
+        "combine_penalties": (
+            handler.get_argument("combine_penalties", "product").strip().lower()
+            or "product"
+        ),
+        "rules": rules,
+        "has_saved_config": False,
+    }
+
+
+def _payload_from_ai_grading_form(form: dict) -> dict:
+    payload = {
+        "enabled": bool(form.get("enabled", False)),
+        "show_summary_to_students": not bool(
+            form.get("hide_summary_from_students", False)
+        ),
+        "problem_context": str(form.get("problem_context", "")).strip(),
+        "combine_penalties": str(form.get("combine_penalties", "product")).strip().lower(),
+        "rules": [],
+    }
+
+    for index, rule in enumerate(form.get("rules", []), start=1):
+        name = str(rule.get("name", "")).strip()
+        requirement = str(rule.get("requirement", "")).strip()
+        penalty_text = str(rule.get("penalty_multiplier", "")).strip()
+        languages_text = str(rule.get("languages", "")).strip()
+
+        if not any((name, requirement, penalty_text, languages_text)):
+            continue
+
+        if not requirement:
+            raise ValueError(f"AI grading rule #{index} must define a requirement.")
+
+        try:
+            penalty_multiplier = 0.5 if penalty_text == "" else float(penalty_text)
+        except ValueError as error:
+            raise ValueError(
+                f"AI grading rule #{index} has an invalid penalty multiplier."
+            ) from error
+
+        if not 0.0 <= penalty_multiplier <= 1.0:
+            raise ValueError(
+                f"AI grading rule #{index} must use a penalty multiplier between 0 and 1."
+            )
+
+        languages = [language.strip() for language in languages_text.split(",") if language.strip()]
+        rule_payload = {
+            "name": name or f"Rule {index}",
+            "requirement": requirement,
+            "penalty_multiplier": penalty_multiplier,
+        }
+        if languages:
+            rule_payload["languages"] = languages
+        payload["rules"].append(rule_payload)
+
+    return normalize_ai_grading_payload(
+        payload, allow_empty_rules=not payload["enabled"]
+    )
+
+
+def _is_empty_ai_grading_payload(payload: dict) -> bool:
+    return (
+        not payload.get("enabled", False)
+        and bool(payload.get("show_summary_to_students", True))
+        and str(payload.get("problem_context", "")).strip() == ""
+        and str(payload.get("combine_penalties", "product")).strip().lower() == "product"
+        and len(payload.get("rules", [])) == 0
+    )
+
+
+def _render_task_page(
+    handler: BaseHandler,
+    task: Task,
+    *,
+    ai_grading_form: dict | None = None,
+    ai_grading_error: str | None = None,
+):
+    handler.contest = task.contest
+
+    if ai_grading_form is None:
+        try:
+            ai_grading_form = _payload_to_ai_grading_form(
+                load_task_ai_grading_payload(task, handler.service.file_cacher)
+            )
+        except Exception as error:
+            ai_grading_form = _empty_ai_grading_form()
+            ai_grading_error = str(error)
+
+    handler.r_params = handler.render_params()
+    handler.r_params["task"] = task
+    handler.r_params["primary_statements"] = task.primary_statements
+    handler.r_params["ai_grading_rules_filename"] = AI_GRADING_RULES_FILENAME
+    handler.r_params["ai_grading_form"] = ai_grading_form
+    handler.r_params["ai_grading_error"] = ai_grading_error
+    handler.r_params["submissions"] = \
+        handler.sql_session.query(Submission)\
+            .join(Task).filter(Task.id == task.id)\
+            .order_by(Submission.timestamp.desc()).all()
+    handler.render("task.html", **handler.r_params)
 
 
 class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
@@ -126,11 +589,8 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             self.get_string(attrs, "name", empty=None)
             assert attrs.get("name") is not None, "No task name specified."
             attrs["title"] = attrs["name"]
-
-            # Set default submission format as ["taskname.%l"]
             attrs["submission_format"] = ["%s.%%l" % attrs["name"]]
 
-            # Create the task.
             task = Task(**attrs)
             self.sql_session.add(task)
 
@@ -142,8 +602,6 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
 
         try:
             attrs = dict()
-
-            # Create its first dataset.
             attrs["description"] = "Default"
             attrs["autojudge"] = True
             attrs["task_type"] = "Batch"
@@ -153,8 +611,6 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             attrs["task"] = task
             dataset = Dataset(**attrs)
             self.sql_session.add(dataset)
-
-            # Make the dataset active. Life works better that way.
             task.active_dataset = dataset
 
         except Exception as error:
@@ -164,7 +620,6 @@ class AddTaskHandler(SimpleHandler("add_task.html", permission_all=True)):
             return
 
         if self.try_commit():
-            # Create the task on RWS.
             self.service.proxy_service.reinitialize()
             self.redirect(self.url("task", task.id))
         else:
@@ -178,20 +633,42 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
     def get(self):
         self.r_params = self.render_params()
         self.r_params["prompt"] = ""
+        self.r_params["task_name"] = ""
+        self.r_params["title"] = ""
+        self.r_params["language"] = "c"
         self.r_params["ai_result"] = None
-        self.r_params["comparison_rows"] = []
-        self.r_params["compile_error"] = None
+        self.r_params["generator_preview"] = ""
+        self.r_params["generator_error"] = ""
+        self.r_params["solution_preview"] = ""
+        self.r_params["preview_rows"] = []
+        self.r_params["num_examples"] = 3
         self.render("generate_task.html", **self.r_params)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self):
         prompt = self.get_argument("prompt", "").strip()
+        task_name = self.get_argument("task_name", "").strip()
+        title = self.get_argument("title", "").strip()
+        language = _normalize_generation_language(self.get_argument("language", "c"))
+        input_generator = self.get_argument("input_generator", "").strip()
+        solution = self.get_argument("solution", "").strip()
+        preview_rows_from_request = _read_preview_rows_from_request(self)
+
+        try:
+            num_examples = int(self.get_argument("num_examples", "3"))
+        except (TypeError, ValueError):
+            num_examples = 3
+
+        if num_examples < 1:
+            num_examples = 1
+        if num_examples > 10:
+            num_examples = 10
 
         if not prompt:
             self.service.add_notification(
                 make_datetime(),
                 "Invalid input",
-                "Please provide a problem description or source code."
+                "Please provide a problem description."
             )
             self.redirect(self.url("tasks", "generate"))
             return
@@ -199,100 +676,80 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
         action = self.get_argument("action", "")
 
         if action == "play":
-            try:
-                result = cms_ai.generate_from_prompt(prompt, mode="tests_only")
-            except cms_ai.AIError as error:
+            generator_preview = ""
+            solution_preview = ""
+            generator_error = ""
+            preview_rows = []
+
+            if not input_generator:
                 self.service.add_notification(
                     make_datetime(),
-                    "AI generation failed",
-                    str(error)
+                    "Missing input generator",
+                    "Please generate the input generator first."
                 )
                 self.redirect(self.url("tasks", "generate"))
                 return
 
+            if not solution:
+                self.service.add_notification(
+                    make_datetime(),
+                    "Missing solution",
+                    "Please generate the solution first."
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            run_result = run_generator_and_solution_multiple(
+                input_generator,
+                solution,
+                num_examples,
+                language,
+            )
+
+            if run_result["ok"]:
+                preview_rows = run_result.get("preview_rows", [])
+                if preview_rows:
+                    generator_preview = preview_rows[0].get("input", "")
+                    solution_preview = preview_rows[0].get("output", "")
+            else:
+                failed_part = run_result.get("failed_part", "unknown")
+                stage = run_result.get("stage", "unknown")
+                generator_error = "[%s - %s]\n%s" % (
+                    failed_part,
+                    stage,
+                    run_result.get("output", "")
+                )
+                preview_rows = run_result.get("preview_rows", [])
+                if preview_rows:
+                    generator_preview = preview_rows[0].get("input", "")
+                    solution_preview = preview_rows[0].get("output", "")
+
             self.r_params = self.render_params()
             self.r_params["prompt"] = prompt
-            self.r_params["comparison_rows"] = []
-            self.r_params["compile_error"] = None
+            self.r_params["task_name"] = task_name
+            self.r_params["title"] = title
+            self.r_params["language"] = language
+            self.r_params["generator_preview"] = generator_preview
+            self.r_params["solution_preview"] = solution_preview
+            self.r_params["generator_error"] = generator_error
+            self.r_params["preview_rows"] = preview_rows
+            self.r_params["num_examples"] = num_examples
             self.r_params["ai_result"] = {
-                "tests": result.get("tests", []),
-                "solution": "",
-                "meta": result.get("meta", {}),
-                "raw": result,
+                "tests": [],
+                "input_generator": input_generator,
+                "solution": solution,
+                "meta": {
+                    "language": language,
+                },
+                "raw": None,
                 "show_outputs": False,
-                "can_create_task": False,
-            }
-            self.render("generate_task.html", **self.r_params)
-            return
-
-        if action == "run_user_code":
-            code = prompt
-            existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
-
-            if not existing_inputs:
-                self.service.add_notification(
-                    make_datetime(),
-                    "No test cases",
-                    "Generate test cases first using Play."
-                )
-                self.redirect(self.url("tasks", "generate"))
-                return
-
-            try:
-                result = cms_ai.generate_outputs_and_solution_from_inputs(
-                    "Use the provided code and inputs only for output comparison.",
-                    existing_inputs,
-                )
-            except cms_ai.AIError as error:
-                self.service.add_notification(
-                    make_datetime(),
-                    "AI generation failed",
-                    str(error)
-                )
-                self.redirect(self.url("tasks", "generate"))
-                return
-
-            tests = result.get("tests", [])
-            comparison_rows = []
-            compile_error = None
-
-            for test in tests:
-                input_text = test.get("input", "")
-                ai_output = test.get("output", "")
-
-                run_result = run_c_code_on_input(code, input_text)
-
-                if not run_result["ok"]:
-                    compile_error = run_result["output"]
-                    break
-
-                user_output = run_result["output"]
-
-                comparison_rows.append({
-                    "input": input_text,
-                    "user_output": user_output,
-                    "ai_output": ai_output,
-                    "matches": user_output.strip() == ai_output.strip(),
-                })
-
-            self.r_params = self.render_params()
-            self.r_params["prompt"] = prompt
-            self.r_params["comparison_rows"] = comparison_rows
-            self.r_params["compile_error"] = compile_error
-            self.r_params["ai_result"] = {
-                "tests": tests,
-                "solution": "",
-                "meta": result.get("meta", {}),
-                "raw": result,
-                "show_outputs": True,
-                "can_create_task": False,
+                "can_create_task": bool(input_generator or solution),
             }
             self.render("generate_task.html", **self.r_params)
             return
 
         if action == "create_task":
-            task_name = self.get_argument("task_name", "").strip()
-            title = self.get_argument("title", "").strip() or task_name
+            title = title or task_name
 
             if not task_name:
                 self.service.add_notification(
@@ -303,7 +760,6 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.redirect(self.url("tasks", "generate"))
                 return
 
-            # Task names must be unique.
             if self.sql_session.query(Task).filter(Task.name == task_name).first():
                 self.service.add_notification(
                     make_datetime(),
@@ -313,18 +769,54 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
                 self.redirect(self.url("tasks", "generate"))
                 return
 
-            try:
-                result = cms_ai.generate_from_prompt(prompt, mode="full")
-            except cms_ai.AIError as error:
+            if not input_generator and not solution:
                 self.service.add_notification(
                     make_datetime(),
-                    "AI generation failed",
-                    str(error)
+                    "Missing generated code",
+                    "Please generate input generator and solution first."
                 )
                 self.redirect(self.url("tasks", "generate"))
                 return
 
-            # Create the CMS task + default dataset.
+            preview_rows = preview_rows_from_request
+            if not preview_rows and input_generator and solution:
+                run_result = run_generator_and_solution_multiple(
+                    input_generator,
+                    solution,
+                    num_examples,
+                    language,
+                )
+                preview_rows = run_result.get("preview_rows", [])
+                if not run_result["ok"] and len(preview_rows) == 0:
+                    self.service.add_notification(
+                        make_datetime(),
+                        "Generated testcase creation failed",
+                        run_result.get("output", "Could not generate preview testcases."),
+                    )
+                    self.r_params = self.render_params()
+                    self.r_params["prompt"] = prompt
+                    self.r_params["task_name"] = task_name
+                    self.r_params["title"] = title
+                    self.r_params["language"] = language
+                    self.r_params["generator_preview"] = ""
+                    self.r_params["solution_preview"] = ""
+                    self.r_params["generator_error"] = run_result.get("output", "")
+                    self.r_params["preview_rows"] = preview_rows
+                    self.r_params["num_examples"] = num_examples
+                    self.r_params["ai_result"] = {
+                        "tests": [],
+                        "input_generator": input_generator,
+                        "solution": solution,
+                        "meta": {
+                            "language": language,
+                        },
+                        "raw": None,
+                        "show_outputs": False,
+                        "can_create_task": True,
+                    }
+                    self.render("generate_task.html", **self.r_params)
+                    return
+
             task = Task(name=task_name, title=title)
             task.submission_format = ["%s.%%l" % task_name]
             self.sql_session.add(task)
@@ -341,61 +833,85 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.sql_session.add(dataset)
             task.active_dataset = dataset
 
-            # Add generated test cases.
-            tests = result.get("tests", [])
-            for idx, test in enumerate(tests, start=1):
-                input_text = test.get("input", "")
-                output_text = test.get("output", "")
+            statement_language = _generated_statement_language()
+            statement_pdf = text_to_pdf_bytes(
+                prompt,
+                title="%s - Statement" % title,
+            )
+            statement_digest = self.service.file_cacher.put_file_content(
+                statement_pdf,
+                "Statement for task %s (lang: %s)" % (task_name, statement_language),
+            )
+            self.sql_session.add(
+                Statement(statement_language, statement_digest, task=task)
+            )
 
-                input_digest = self.service.file_cacher.put_file_content(
-                    input_text.encode("utf-8"),
-                    desc="%s input %d" % (task_name, idx)
+            if input_generator:
+                generator_pdf = text_to_pdf_bytes(
+                    input_generator,
+                    title="%s - Input Generator" % task_name,
                 )
-                output_digest = self.service.file_cacher.put_file_content(
-                    output_text.encode("utf-8"),
-                    desc="%s output %d" % (task_name, idx)
+                generator_digest = self.service.file_cacher.put_file_content(
+                    generator_pdf,
+                    desc="%s input generator pdf" % task_name
                 )
+                generator_attachment = Attachment(
+                    filename="input_generator.pdf",
+                    digest=generator_digest,
+                    task=task,
+                )
+                self.sql_session.add(generator_attachment)
 
-                testcase = Testcase(
-                    dataset=dataset,
-                    codename=str(idx),
-                    public=True,
-                    input=input_digest,
-                    output=output_digest,
-                )
-                self.sql_session.add(testcase)
-
-            # Attach the generated solution if present.
-            solution = result.get("solution", "")
             if solution:
-                solution_digest = self.service.file_cacher.put_file_content(
-                    solution.encode("utf-8"),
-                    desc="%s solution" % task_name
+                solution_pdf = text_to_pdf_bytes(
+                    solution,
+                    title="%s - Solution" % task_name,
                 )
-                attachment = Attachment(
-                    filename="solution.py",
+                solution_digest = self.service.file_cacher.put_file_content(
+                    solution_pdf,
+                    desc="%s solution pdf" % task_name
+                )
+                solution_attachment = Attachment(
+                    filename="solution.pdf",
                     digest=solution_digest,
                     task=task,
                 )
-                self.sql_session.add(attachment)
+                self.sql_session.add(solution_attachment)
+
+            saved_testcases = _store_generated_testcases(
+                self,
+                task,
+                dataset,
+                preview_rows,
+            )
 
             if self.try_commit():
-                # Reinitialize proxy service so RWS is aware of the new task.
                 self.service.proxy_service.reinitialize()
+                if saved_testcases < num_examples:
+                    self.service.add_notification(
+                        make_datetime(),
+                        "Task created with partial generated testcases",
+                        "Saved %d generated testcase(s)." % saved_testcases,
+                    )
                 self.redirect(self.url("task", task.id))
                 return
 
             self.redirect(self.url("tasks", "generate"))
             return
 
-        # Default action: generate preview results.
-        existing_inputs = [x for x in self.get_arguments("existing_input") if x.strip()]
-
         try:
-            if existing_inputs:
-                result = cms_ai.generate_outputs_and_solution_from_inputs(prompt, existing_inputs)
-            else:
-                result = cms_ai.generate_from_prompt(prompt, mode="full")
+            solution_result = cms_ai.generate_code_from_prompt(
+                _build_solution_generation_prompt(prompt, language),
+                "solution",
+            )
+            generator_result = cms_ai.generate_code_from_prompt(
+                _build_input_generator_prompt(
+                    prompt,
+                    language,
+                    solution_result.get("solution", ""),
+                ),
+                "input_generator",
+            )
         except cms_ai.AIError as error:
             self.service.add_notification(
                 make_datetime(),
@@ -405,16 +921,73 @@ class GenerateTaskFromTextHandler(SimpleHandler("generate_task.html", permission
             self.redirect(self.url("tasks", "generate"))
             return
 
+        solution_code = solution_result.get("solution", "")
+        generator_code = generator_result.get("input_generator", "")
+
+        for _ in range(2):
+            if not solution_code or not generator_code:
+                break
+
+            preview_check = run_generator_and_solution_multiple(
+                generator_code,
+                solution_code,
+                1,
+                language,
+            )
+            if preview_check["ok"]:
+                break
+
+            if not _preview_failure_looks_generator_related(preview_check):
+                break
+
+            try:
+                repaired_generator_result = cms_ai.generate_code_from_prompt(
+                    _build_input_generator_repair_prompt(
+                        prompt,
+                        language,
+                        solution_code,
+                        generator_code,
+                        preview_check.get("output", ""),
+                    ),
+                    "input_generator",
+                )
+            except cms_ai.AIError:
+                break
+
+            repaired_generator_code = repaired_generator_result.get("input_generator", "")
+            if not repaired_generator_code.strip():
+                break
+
+            if repaired_generator_code.strip() == generator_code.strip():
+                break
+
+            generator_result = repaired_generator_result
+            generator_code = repaired_generator_code
+
         self.r_params = self.render_params()
         self.r_params["prompt"] = prompt
-        self.r_params["comparison_rows"] = []
-        self.r_params["compile_error"] = None
+        self.r_params["task_name"] = task_name
+        self.r_params["title"] = title
+        self.r_params["language"] = language
+        self.r_params["generator_preview"] = ""
+        self.r_params["generator_error"] = ""
+        self.r_params["solution_preview"] = ""
+        self.r_params["preview_rows"] = []
+        self.r_params["num_examples"] = num_examples
         self.r_params["ai_result"] = {
-            "tests": result.get("tests", []),
-            "solution": result.get("solution", ""),
-            "meta": result.get("meta", {}),
-            "raw": result,
-            "show_outputs": True,
+            "tests": [],
+            "input_generator": generator_code,
+            "solution": solution_code,
+            "meta": solution_result.get("meta", {}) or generator_result.get("meta", {}),
+            "raw": json.dumps(
+                {
+                    "solution_meta": solution_result.get("meta", {}),
+                    "generator_meta": generator_result.get("meta", {}),
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
+            "show_outputs": False,
             "can_create_task": True,
         }
         self.render("generate_task.html", **self.r_params)
@@ -426,21 +999,50 @@ class TaskHandler(BaseHandler):
     @require_permission(BaseHandler.AUTHENTICATED)
     def get(self, task_id):
         task = self.safe_get_item(Task, task_id)
-        self.contest = task.contest
-
-        self.r_params = self.render_params()
-        self.r_params["task"] = task
-        self.r_params["primary_statements"] = task.primary_statements
-        self.r_params["ai_grading_rules_filename"] = AI_GRADING_RULES_FILENAME
-        self.r_params["submissions"] = \
-            self.sql_session.query(Submission)\
-                .join(Task).filter(Task.id == task_id)\
-                .order_by(Submission.timestamp.desc()).all()
-        self.render("task.html", **self.r_params)
+        _render_task_page(self, task)
 
     @require_permission(BaseHandler.PERMISSION_ALL)
     def post(self, task_id):
         task = self.safe_get_item(Task, task_id)
+        ai_grading_action = self.get_argument("ai_grading_action", "").strip()
+
+        if ai_grading_action == "Generate from statement":
+            current_ai_form = _read_ai_grading_form_from_request(self)
+            try:
+                payload = infer_task_ai_grading_payload_from_statement(
+                    task, self.service.file_cacher
+                )
+            except Exception as error:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI grading generation failed",
+                    str(error),
+                )
+                _render_task_page(self, task, ai_grading_form=current_ai_form)
+                return
+
+            if payload is None:
+                self.service.add_notification(
+                    make_datetime(),
+                    "AI grading generation failed",
+                    "No explicit AI grading rules could be inferred from the task statement.",
+                )
+                _render_task_page(self, task, ai_grading_form=current_ai_form)
+                return
+
+            generated_form = _payload_to_ai_grading_form(payload)
+            generated_form["enabled"] = current_ai_form["enabled"] or generated_form["enabled"]
+            _render_task_page(self, task, ai_grading_form=generated_form)
+            return
+
+        try:
+            previous_ai_payload = load_task_ai_grading_payload(
+                task, self.service.file_cacher
+            )
+            force_ai_invalidation = False
+        except Exception:
+            previous_ai_payload = None
+            force_ai_invalidation = AI_GRADING_RULES_FILENAME in task.attachments
 
         try:
             attrs = task.get_attrs()
@@ -450,8 +1052,6 @@ class TaskHandler(BaseHandler):
 
             assert attrs.get("name") is not None, "No task name specified."
 
-            # Parsing of primary statements checkboxes. Their name is
-            # primary_statement_XX, where XX is the language code.
             primary_statements = {}
             for statement in task.statements:
                 self.get_bool(primary_statements,
@@ -465,7 +1065,6 @@ class TaskHandler(BaseHandler):
             self.get_submission_format(attrs)
             self.get_string(attrs, "feedback_level")
 
-            # Process allowed languages
             selected_languages = self.get_arguments("allowed_languages")
             if not selected_languages:
                 attrs["allowed_languages"] = None
@@ -488,7 +1087,6 @@ class TaskHandler(BaseHandler):
             self.get_int(attrs, "score_precision")
             self.get_string(attrs, "score_mode")
 
-            # Update the task.
             task.set_attrs(attrs)
 
         except Exception as error:
@@ -529,10 +1127,123 @@ class TaskHandler(BaseHandler):
                 self.redirect(self.url("task", task_id))
                 return
 
+        ai_grading_form = _read_ai_grading_form_from_request(self)
+        try:
+            ai_grading_payload = _payload_from_ai_grading_form(ai_grading_form)
+        except Exception as error:
+            self.service.add_notification(
+                make_datetime(), "Invalid AI grading configuration", str(error))
+            _render_task_page(
+                self,
+                task,
+                ai_grading_form=ai_grading_form,
+                ai_grading_error=str(error),
+            )
+            return
+
+        ai_grading_attachment = task.attachments.get(AI_GRADING_RULES_FILENAME)
+        ai_grading_payload_changed = force_ai_invalidation
+        if _is_empty_ai_grading_payload(ai_grading_payload):
+            if ai_grading_attachment is not None:
+                self.sql_session.delete(ai_grading_attachment)
+                ai_grading_payload_changed = True
+        elif force_ai_invalidation or previous_ai_payload != ai_grading_payload:
+            try:
+                digest = self.service.file_cacher.put_file_content(
+                    (json.dumps(ai_grading_payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                    "AI grading rules for %s" % task.name,
+                )
+            except Exception as error:
+                self.service.add_notification(
+                    make_datetime(), "AI grading storage failed", repr(error))
+                _render_task_page(self, task, ai_grading_form=ai_grading_form)
+                return
+
+            if ai_grading_attachment is None:
+                self.sql_session.add(
+                    Attachment(
+                        filename=AI_GRADING_RULES_FILENAME,
+                        digest=digest,
+                        task=task,
+                    )
+                )
+            else:
+                ai_grading_attachment.digest = digest
+            ai_grading_payload_changed = True
+
         if self.try_commit():
+            if ai_grading_payload_changed:
+                self.service.scoring_service.invalidate_submission(task_id=task_id)
             self.service.proxy_service.dataset_updated(
                 task_id=task.id)
         self.redirect(self.url("task", task_id))
+
+
+class GenerateDatasetAITestcasesHandler(BaseHandler):
+    """Generate testcase examples for an existing dataset from the task statement."""
+
+    @require_permission(BaseHandler.PERMISSION_ALL)
+    def get(self, dataset_id):
+        dataset = self.safe_get_item(Dataset, dataset_id)
+        task = dataset.task
+
+        try:
+            preview_rows = _generate_ai_testcases_from_statement(self, task)
+        except ValueError as error:
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                str(error),
+            )
+            self.redirect(self.url("task", task.id))
+            return
+        except cms_ai.AIError as error:
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                str(error),
+            )
+            self.redirect(self.url("task", task.id))
+            return
+        except Exception as error:
+            logger.exception(
+                "Unexpected AI testcase generation failure for task %s",
+                getattr(task, "name", "<unknown>"),
+            )
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                str(error),
+            )
+            self.redirect(self.url("task", task.id))
+            return
+
+        saved_testcases = _store_generated_testcases(
+            self,
+            task,
+            dataset,
+            preview_rows,
+        )
+
+        if saved_testcases == 0:
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation failed",
+                "AI generation finished, but no testcase could be saved.",
+            )
+            self.redirect(self.url("task", task.id))
+            return
+
+        if self.try_commit():
+            self.service.proxy_service.dataset_updated(task_id=task.id)
+            self.service.add_notification(
+                make_datetime(),
+                "AI testcase generation completed",
+                "Saved %d generated testcase(s) to dataset '%s'."
+                % (saved_testcases, dataset.description),
+            )
+
+        self.redirect(self.url("task", task.id))
 
 
 class AddStatementHandler(BaseHandler):
