@@ -28,18 +28,80 @@ AI support is configured through the CMS configuration file and, depending on
 the provider, environment variables. A deployment can use a configured endpoint
 or one of the supported provider API keys.
 
-At a high level, the configuration answers these questions:
+The relevant options live in the ``[ai]`` section of :file:`cms.toml`.
+The common fields are:
 
-* whether AI support is enabled;
+``enabled``
+  Enables AI support explicitly. CMS may still detect an AI provider if an
+  endpoint or supported API key is configured.
 
-* which provider or endpoint CMS should use;
+``provider``
+  Selects a built-in provider. Supported values are ``openai`` and
+  ``huggingface``.
 
-* which model should be requested;
+``endpoint``
+  Uses a custom HTTP endpoint instead of a built-in provider.
 
-* how long CMS should wait for a provider response.
+``api_key``
+  Provides a provider key in :file:`cms.toml`. For OpenAI, this can also be
+  supplied through ``OPENAI_API_KEY``. For HuggingFace, set
+  ``HUGGINGFACE_API_KEY`` in the environment.
 
-This section should describe the supported configuration options and show small
-examples for local development and production deployments.
+``model``
+  Selects the model requested from the provider.
+
+``timeout``
+  Controls how long CMS waits for a provider response, in seconds.
+
+If ``endpoint`` is set, CMS treats it as a custom provider and sends requests to
+that URL. Otherwise, CMS uses the configured built-in provider or detects one
+from the available API keys.
+
+For example, an OpenAI-backed setup can be configured as follows:
+
+.. sourcecode:: toml
+
+    [ai]
+    enabled = true
+    provider = "openai"
+    model = "gpt-3.5-turbo"
+    timeout = 60.0
+
+with the key provided by the environment:
+
+.. sourcecode:: bash
+
+    export OPENAI_API_KEY="sk-..."
+
+A HuggingFace-backed setup is similar:
+
+.. sourcecode:: toml
+
+    [ai]
+    enabled = true
+    provider = "huggingface"
+    model = "openai/gpt-oss-20b:fastest"
+    timeout = 60.0
+
+with:
+
+.. sourcecode:: bash
+
+    export HUGGINGFACE_API_KEY="hf_..."
+
+When using a custom endpoint, configure the endpoint URL directly:
+
+.. sourcecode:: toml
+
+    [ai]
+    enabled = true
+    endpoint = "https://example.com/cms-ai"
+    api_key = "..."
+    timeout = 60.0
+
+Do not commit real provider keys to the repository. In production, prefer
+environment variables or another secret-management mechanism controlled by the
+deployment.
 
 
 Task generation
