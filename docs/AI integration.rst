@@ -108,9 +108,11 @@ Task generation
 ===============
 
 The task generator lets an administrator describe a programming problem in
-plain text and receive a ready-to-use task. CMS asks the AI provider to produce
-a reference solution and a matching input generator, verifies that they are
-compatible, and then offers a preview before anything is saved to the database.
+plain text and receive a ready-to-use task. CMS first asks the AI provider to
+produce a reference solution and then uses that solution as additional context
+to generate a matching input generator. Before anything is saved to the
+database, CMS checks that the two programs work together and lets the
+administrator preview the generated examples.
 
 The feature is accessible from the Admin Web Server under
 :guilabel:`Tasks → Generate task from description`.
@@ -158,7 +160,9 @@ source as the previous attempt, or an empty response, stops the loop early.
 
 When generation is complete, the page shows the input generator and the
 reference solution in syntax-highlighted editors. Both can be edited by hand
-before the task is saved.
+before the task is saved. If the AI response cannot be turned into a usable
+task yet, CMS still shows the raw response so the administrator can inspect
+what the provider returned.
 
 Preview
 -------
@@ -185,6 +189,8 @@ the following steps:
   the ``Batch`` task type, ``Sum`` scoring (100 points total), and autojudging
   enabled;
 
+* sets the submission format to match the generated task name;
+
 * converts the problem description to a PDF and stores it as the task
   statement;
 
@@ -207,30 +213,63 @@ Test case generation
 ====================
 
 For an existing task, CMS can generate additional test cases from the task
-statement. The generated tests are produced through an AI-created input
-generator and checked with a generated reference solution before being stored.
+statement. On the task page, each dataset has a :guilabel:`Generate AI tests`
+action in the :guilabel:`Test cases` section. The action is shown only to
+administrators with full permissions.
 
-This section should explain where the feature is available in the task page,
-what is generated, and what an administrator should verify after the tests are
-added.
+CMS reads the statement, asks the AI provider to generate a reference solution
+and an input generator, previews several examples, and stores the resulting
+input/output pairs as new private test cases in the selected dataset.
+
+If the generator or the solution fails completely, no test case is stored and
+CMS shows a notification with the error. If some preview rows are produced,
+those rows are saved even when the full generation run is not perfect.
+
+After adding AI-generated test cases, an administrator should still review the
+new inputs and outputs before relying on them in a real contest.
 
 
 AI grading
 ==========
 
 AI grading adds optional requirement checks after the regular CMS scoring step.
-It is intended for task-specific structural requirements, such as requiring a
-particular approach or technique.
+It is not a score type; instead, it applies a multiplier to the score that the
+task would normally produce. It is intended for task-specific structural
+requirements, such as requiring a particular approach, technique, or data
+structure.
 
-This section should describe:
+Configuration lives in the dedicated :guilabel:`AI Grading` section on the
+task page. CMS stores the settings in a hidden task attachment named
+``cms_ai_grading_rules.json``. The section lets administrators edit the rules
+manually or generate them from the current statement.
 
-* how AI grading rules are configured on the task page;
+Each rule has:
 
-* how rules can be generated from a statement;
+* a name;
+* a requirement description;
+* a penalty multiplier between ``0`` and ``1``;
+* an optional list of allowed languages.
 
-* how penalty multipliers affect the regular score;
+The ``Problem context`` field provides extra information that is included in
+the evaluation prompt together with the rules. The ``Combine penalties``
+setting controls how multiple failing rules affect the final multiplier:
 
-* when contestants can see AI grading feedback.
+* ``product`` multiplies the multipliers of all failed rules;
+* ``minimum`` uses the smallest multiplier among the failed rules.
+
+If no rule fails, the final multiplier is ``1`` and the score is unchanged.
+
+The :guilabel:`Generate from statement` button asks CMS to infer explicit
+algorithmic requirements from the statement and fills the form with the
+result. Nothing is saved until :guilabel:`Update` is clicked.
+
+The :guilabel:`Hide AI summary from contestants` option controls whether the
+submission-details page shows the AI Requirement Check table to contestants.
+When the option is enabled, contestants do not see the AI grading summary, but
+the stored score adjustment still applies.
+
+If the stored configuration cannot be loaded, CMS shows the error on the task
+page so that administrators can fix or replace the attachment.
 
 
 Operational notes
@@ -241,5 +280,5 @@ operations. Administrators should plan for provider failures, slow responses,
 incorrect generated output, and privacy concerns when sending task statements
 or submissions to an AI provider.
 
-This section should collect practical guidance for reviewing generated content,
-handling failures, and deciding which AI features are appropriate for a contest.
+Generated statements, generators, reference solutions, test cases, and grading
+rules should always be reviewed by a human before a contest uses them.
