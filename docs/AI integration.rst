@@ -248,7 +248,9 @@ Each rule has:
 * a name;
 * a requirement description;
 * a penalty multiplier between ``0`` and ``1``;
-* an optional list of allowed languages.
+* an optional list of programming languages; if the submission's language is not
+  in the list, CMS skips that rule for that submission and it does not affect
+  the final multiplier.
 
 The ``Problem context`` field provides extra information that is included in
 the evaluation prompt together with the rules. The ``Combine penalties``
@@ -258,6 +260,21 @@ setting controls how multiple failing rules affect the final multiplier:
 * ``minimum`` uses the smallest multiplier among the failed rules.
 
 If no rule fails, the final multiplier is ``1`` and the score is unchanged.
+
+When a submission is scored, CMS evaluates each applicable rule in two stages.
+First it attempts a local check using static analysis: for Python submissions
+CMS inspects the abstract syntax tree for direct recursive calls, and for other
+languages it applies pattern matching to the source text. If the local check
+produces a confident result, no AI provider is contacted. If the local check is
+inconclusive and an AI provider is configured, CMS sends the source code
+together with the rule descriptions and the problem context to the provider and
+requests a structured evaluation.
+
+The AI grading summary displays one row per evaluated rule. Each row shows
+whether the submission complied with the rule, the confidence of that
+determination on a scale from ``0`` to ``1``, a short explanation, and any
+evidence extracted from the source. Below the per-rule table, the summary shows
+the overall multiplier that was applied to the base score.
 
 The :guilabel:`Generate from statement` button asks CMS to infer explicit
 algorithmic requirements from the statement and fills the form with the
