@@ -107,19 +107,100 @@ deployment.
 Task generation
 ===============
 
-The task generator helps administrators start from a plain text description of
-a problem. CMS can ask the AI provider to generate an input generator and a
-reference solution, then preview generated examples before the task is saved.
+The task generator lets an administrator describe a programming problem in
+plain text and receive a ready-to-use task. CMS asks the AI provider to produce
+a reference solution and a matching input generator, verifies that they are
+compatible, and then offers a preview before anything is saved to the database.
 
-This section should describe the expected workflow from the Admin Web Server:
+The feature is accessible from the Admin Web Server under
+:guilabel:`Tasks → Generate task from description`.
 
-* enter the task name, title, programming language, and problem description;
+Filling in the form
+-------------------
 
-* generate the input generator and solution;
+The generation form collects the following fields:
 
-* preview generated examples;
+``Task internal name``
+  A unique, lowercase identifier used throughout CMS (for example
+  ``odd_number``). Only lowercase letters, digits, and underscores are
+  accepted. This field is required.
 
-* create the task after reviewing the result.
+``Task title``
+  A human-readable display name shown in the contest interface. If left empty,
+  CMS uses the internal name as the title.
+
+``Programming language``
+  The language in which participants are expected to submit. The generator and
+  reference solution are produced in the same language. Supported values are
+  ``C``, ``C++``, ``Python``, and ``Java``.
+
+``Problem description``
+  A free-text description of the problem. The more precise the description, the
+  better the generated code. Include the input format, output format,
+  constraints, and any special rules. The description is also converted to a
+  PDF and stored as the task statement.
+
+After filling in the fields, click :guilabel:`Generate input generator and
+solution` to start the generation.
+
+Generation
+----------
+
+CMS sends the problem description to the configured AI provider in two steps.
+First it generates a reference solution; then it generates an input generator,
+using the solution as additional context so the two are compatible.
+
+After generation, CMS immediately runs the generator against the solution with
+a single test case. If that run fails and the error appears to come from the
+generator, CMS asks the AI provider to repair the generator automatically. This
+repair loop runs at most twice. A repaired generator that produces the same
+source as the previous attempt, or an empty response, stops the loop early.
+
+When generation is complete, the page shows the input generator and the
+reference solution in syntax-highlighted editors. Both can be edited by hand
+before the task is saved.
+
+Preview
+-------
+
+To check the generated code before creating a task, set :guilabel:`Number of
+examples` (between 1 and 10; default 3) and click :guilabel:`Play`. CMS runs
+the generator with different random seeds and passes each result through the
+solution, then displays a table of input/output pairs.
+
+If the generator or solution fails during preview, the page shows the execution
+error below the editors instead of a table. The code can be corrected in the
+editor and the preview re-run as many times as needed without creating any
+database records.
+
+Creating the task
+-----------------
+
+Once the preview looks correct, click :guilabel:`Create task`. CMS performs
+the following steps:
+
+* checks that a task with the given internal name does not already exist;
+
+* creates a ``Task`` record and a ``Dataset`` named *Generated dataset*, with
+  the ``Batch`` task type, ``Sum`` scoring (100 points total), and autojudging
+  enabled;
+
+* converts the problem description to a PDF and stores it as the task
+  statement;
+
+* stores the input generator and the reference solution as task attachments
+  (``input_generator.pdf`` and ``solution.pdf``);
+
+* stores the previewed input/output pairs as test cases in the dataset.
+
+If no preview has been run yet, CMS generates the test cases automatically
+before saving. If that run fails entirely, the page shows an error and no task
+is created. If only some test cases can be saved, CMS creates the task and
+shows a notification with the count of saved test cases.
+
+After a successful save, CMS redirects to the task detail page where the
+submission format, scoring parameters, time and memory limits, and all other
+task settings can be adjusted.
 
 
 Test case generation
