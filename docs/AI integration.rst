@@ -293,9 +293,23 @@ Operational notes
 =================
 
 AI features depend on external services and should be used carefully in contest
-operations. Administrators should plan for provider failures, slow responses,
-incorrect generated output, and privacy concerns when sending task statements
-or submissions to an AI provider.
+operations.
+
+When an AI provider is unavailable or returns a timeout during submission
+scoring, CMS falls back to the local heuristic checks only. Rules that cannot
+be evaluated heuristically are left inconclusive and do not affect the score.
+The base score computed by the regular scoring step is always preserved
+regardless of provider failures.
+
+Task and test case generation require a working provider connection. If the
+provider rejects the request or returns a response CMS cannot parse, no
+database records are created and CMS shows the raw response or an error
+notification.
+
+Sending task statements and contestant source code to an external provider
+raises privacy considerations. Administrators should verify that the chosen
+provider's data-handling terms are acceptable for the contest before enabling
+AI features.
 
 Generated statements, generators, reference solutions, test cases, and grading
 rules should always be reviewed by a human before a contest uses them.
