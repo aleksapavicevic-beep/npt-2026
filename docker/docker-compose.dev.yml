@@ -16,6 +16,9 @@ services:
       CMS_CONFIG: /home/cmsuser/cms/etc/cms-devdb.toml
     volumes:
       - "..:/home/cmsuser/src"
+      - "/var/run/docker.sock:/var/run/docker.sock"
+    group_add:
+      - "${DOCKER_GID:-0}"
     privileged: true
     cgroup: host
     command: >

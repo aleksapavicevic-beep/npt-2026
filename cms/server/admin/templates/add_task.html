@@ -13,8 +13,18 @@
   Name:
   <input type="text" name="name">
 
+  {% if contests|length > 0 %}
+  <br>
+  <span class="info" title="Contest where this task will be shown to contestants."></span>
+  Contest:
+  <select name="contest_id">
+    {% for contest in contests %}
+    <option value="{{ contest.id }}">{{ contest.name }}</option>
+    {% endfor %}
+  </select>
+  {% endif %}
+
   <input type="submit">
 </form>
 
 {% endblock core %}
-

@@ -166,6 +166,7 @@ setup(
             "Batch=cms.grading.tasktypes.Batch:Batch",
             "BatchAndOutput=cms.grading.tasktypes.BatchAndOutput:BatchAndOutput",
             "Communication=cms.grading.tasktypes.Communication:Communication",
+            "DatabaseQuery=cms.grading.tasktypes.DatabaseQuery:DatabaseQuery",
             "OutputOnly=cms.grading.tasktypes.OutputOnly:OutputOnly",
             "TwoSteps=cms.grading.tasktypes.TwoSteps:TwoSteps",
         ],
@@ -189,6 +190,8 @@ setup(
             "Python 3 / CPython=cms.grading.languages.python3_cpython:Python3CPython",
             "Python 3 / PyPy=cms.grading.languages.python3_pypy:Python3PyPy",
             "Rust=cms.grading.languages.rust:Rust",
+            "SQL / MySQL 8.0=cms.grading.languages.sql_mysql8:SqlMySQL8",
+            "SQL / Microsoft SQL Server 2022=cms.grading.languages.sql_mssql2022:SqlMSSQL2022",
         ],
     },
 )

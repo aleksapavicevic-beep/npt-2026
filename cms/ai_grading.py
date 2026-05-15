@@ -237,6 +237,9 @@ def show_ai_grading_summary_to_students(task: Any, file_cacher: Any) -> bool:
     except Exception:
         return True
 
+    if payload is None:
+        return True
+
     return _coerce_bool(payload.get("show_summary_to_students", True), default=True)
 
 

@@ -98,6 +98,13 @@ class TestAIGradingHelpers(unittest.TestCase):
         self.assertEqual(payload["combine_penalties"], "product")
         self.assertEqual(payload["rules"], [])
 
+    def test_show_ai_grading_summary_to_students_defaults_true_without_config(self):
+        task = SimpleNamespace(attachments={})
+
+        self.assertTrue(
+            cms_ai_grading.show_ai_grading_summary_to_students(task, Mock())
+        )
+
     @patch("cms.ai_grading._extract_pdf_text")
     @patch("cms.ai_grading._request_json_from_model")
     @patch.dict("os.environ", {"OPENAI_API_KEY": "env-key"}, clear=True)

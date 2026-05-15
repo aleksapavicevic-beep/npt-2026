@@ -16,9 +16,9 @@ An exception to this is when the contestant's source fails (for example, exceedi
 Standard task types
 ===================
 
-CMS ships with four task types: Batch, OutputOnly, Communication, TwoSteps. The first three are well tested and reasonably strong against cheating attempts and stable with respect to the evaluation times. TwoSteps is a somewhat simpler way to implement a special case of a Communication task, but it is substantially less secure with respect to cheating. We suggest avoiding TwoSteps for new tasks, and migrating old tasks to Communication.
+CMS ships with five task types: Batch, OutputOnly, Communication, TwoSteps and DatabaseQuery. The first three are well tested and reasonably strong against cheating attempts and stable with respect to the evaluation times. TwoSteps is a somewhat simpler way to implement a special case of a Communication task, but it is substantially less secure with respect to cheating. We suggest avoiding TwoSteps for new tasks, and migrating old tasks to Communication.
 
-OutputOnly does not involve programming languages. Batch is tested with all languages CMS supports out of the box, (C, C++, Pascal, Java, C#, Python, PHP, Haskell, Rust), but only with the first five when using a grader. Communication is tested with C, C++, Pascal and Java. TwoSteps only with C. Regardless, with some work all task types should work with all languages.
+OutputOnly does not involve programming languages. DatabaseQuery uses SQL pseudo-languages backed by Docker database images. Batch is tested with all languages CMS supports out of the box, (C, C++, Pascal, Java, C#, Python, PHP, Haskell, Rust), but only with the first five when using a grader. Communication is tested with C, C++, Pascal and Java. TwoSteps only with C. Regardless, with some work all task types should work with all languages.
 
 Task types may have parameters to configure their behaviour (for example, a parameter for Batch defines whether to use a simple diff or a checker to evaluate the output). You can set these parameters, for each task, on the task's page in AdminWebServer.
 
@@ -121,6 +121,48 @@ TwoSteps has one parameter, similar to Batch's third, that specifies whether to 
 TwoSteps supports user tests; contestants must provide the manager in addition to the input and their sources.
 
 **How to migrate from TwoSteps to Communication.** Any TwoSteps task can be implemented as a Communication task with two processes. The functionalities in the stub should be migrated to Communication's manager, which also must enforce any restriction in the computed data.
+
+
+DatabaseQuery
+-------------
+
+DatabaseQuery evaluates SQL submissions by creating a fresh Docker database
+container for every reference and contestant execution. It is intended for
+tasks where the contestant submits one ``.sql`` file and the result is judged
+against a database seeded by the admins.
+
+The submission format should contain a single language-dependent file, for
+example ``solution.%l``. The task should allow exactly one of the SQL
+languages that match the selected database engine: ``SQL / MySQL 8.0`` or
+``SQL / Microsoft SQL Server 2022``.
+
+DatabaseQuery has four parameters:
+
+- the database engine;
+- the manager filenames for the schema script and populate script; either may
+  be blank if it is not needed;
+- the evaluation mode: compare the query result directly, or run a mutation
+  and then compare a validation query;
+- whether row order should be ignored or respected.
+
+The schema and populate files are managers on the dataset. Each testcase uses
+its input file as the admin's reference SQL. In direct result mode, CMS runs
+the reference SQL on a freshly seeded database, then runs the contestant SQL on
+another freshly seeded database, and compares the tabular results.
+
+In mutation mode, each testcase output file must contain a validation query.
+CMS runs the reference mutation on a fresh database, runs the validation query,
+then repeats the same process with the contestant mutation and compares the
+validation results. A non-empty testcase output file is also treated as a
+validation query, so mutation tasks cannot accidentally be accepted just
+because ``DELETE``, ``UPDATE`` or ``INSERT`` returned no tabular result. This
+is the intended way to test mutation tasks while keeping the database state
+identical for every contestant.
+
+The Docker images and timeouts are configured in the ``[database_sandbox]``
+section of ``cms.toml``. The containers are started without host networking and
+without bind-mounted task data; SQL scripts are sent through the database
+client running inside the container.
 
 
 .. _tasktypes_white_diff:

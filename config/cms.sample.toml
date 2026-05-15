@@ -101,6 +101,24 @@ trusted_sandbox_max_time_s = 10.0
 trusted_sandbox_max_memory_kib = 4_194_304  # 4 GiB
 
 
+[database_sandbox]
+# Docker-backed SQL evaluation for DatabaseQuery tasks.
+docker_bin = "docker"
+startup_timeout_s = 60.0
+query_timeout_s = 10.0
+# Optional Docker memory limit for database containers, e.g. "1024m".
+container_memory = ""
+
+# These can point to locally prepared images that include the database
+# server and command-line client tools.
+mysql8_image = "mysql:8.0"
+mysql8_root_password = "cmsroot"
+mssql2022_image = "mcr.microsoft.com/mssql/server:2022-latest"
+mssql2022_sa_password = "CMS_Strong_Passw0rd!"
+# Leave blank to autodetect sqlcmd in the container.
+mssql_sqlcmd_path = ""
+
+
 [web_server]
 # This key is used to encode information that can be seen by the user,
 # namely cookies and auto-incremented numbers. It should be changed for

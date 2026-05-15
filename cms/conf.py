@@ -104,6 +104,19 @@ class SandboxConfig:
 
 
 @dataclass()
+class DatabaseSandboxConfig:
+    docker_bin: str = "docker"
+    startup_timeout_s: float = 60.0
+    query_timeout_s: float = 10.0
+    container_memory: str | None = None
+    mysql8_image: str = "mysql:8.0"
+    mysql8_root_password: str = "cmsroot"
+    mssql2022_image: str = "mcr.microsoft.com/mssql/server:2022-latest"
+    mssql2022_sa_password: str = "CMS_Strong_Passw0rd!"
+    mssql_sqlcmd_path: str = ""
+
+
+@dataclass()
 class WebServerConfig:
     # This doesn't have a type hint, so @dataclass (and thus the config parser)
     # ignore it.
@@ -187,6 +200,7 @@ class Config:
     database: DatabaseConfig
     worker: WorkerConfig = field_helper(WorkerConfig)
     sandbox: SandboxConfig = field_helper(SandboxConfig)
+    database_sandbox: DatabaseSandboxConfig = field_helper(DatabaseSandboxConfig)
     web_server: WebServerConfig = field_helper(WebServerConfig)
     contest_web_server: CWSConfig = field_helper(CWSConfig)
     admin_web_server: AWSConfig = field_helper(AWSConfig)

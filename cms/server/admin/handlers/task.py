@@ -579,9 +579,21 @@ def _render_task_page(
 
 
 class AddTaskHandler(BaseHandler):
+    def _manageable_contests(self):
+        query = self.sql_session.query(Contest).order_by(Contest.name)
+        if self.is_professor():
+            query = query.filter(Contest.admin_id == self.current_user.id)
+        return query.all()
+
+    @staticmethod
+    def _next_task_num(contest: Contest) -> int:
+        nums = [task.num for task in contest.tasks if task.num is not None]
+        return max(nums) + 1 if nums else 0
+
     @require_permission("all,professor")
     def get(self):
         self.r_params = self.render_params()
+        self.r_params["contests"] = self._manageable_contests()
         self.render("add_task.html", **self.r_params)
 
     @require_permission("all,professor")
@@ -597,21 +609,29 @@ class AddTaskHandler(BaseHandler):
             attrs["submission_format"] = ["%s.%%l" % attrs["name"]]
 
             task = Task(**attrs)
-            if self.is_professor():
-                contest = self.sql_session.query(Contest)\
-                    .filter(Contest.admin_id == self.current_user.id)\
-                    .order_by(Contest.name)\
-                    .first()
-                if contest is None:
-                    self.service.add_notification(
-                        make_datetime(),
-                        "Invalid task",
-                        "No contest assigned to this professor.",
-                    )
-                    self.redirect(self.url("tasks", "generate"))
-                    return
+
+            contests = self._manageable_contests()
+            contest = None
+            contest_id = self.get_argument("contest_id", "")
+            if contest_id:
+                contest = self.safe_get_item(Contest, contest_id)
+                if not self.can_manage_contest(contest):
+                    raise tornado.web.HTTPError(403)
+            elif len(contests) == 1:
+                contest = contests[0]
+
+            if self.is_professor() and contest is None:
+                self.service.add_notification(
+                    make_datetime(),
+                    "Invalid task",
+                    "No contest assigned to this professor.",
+                )
+                self.redirect(self.url("tasks", "generate"))
+                return
+
+            if contest is not None:
                 task.contest = contest
-                task.num = len(contest.tasks)
+                task.num = self._next_task_num(contest)
             self.sql_session.add(task)
 
         except Exception as error:
