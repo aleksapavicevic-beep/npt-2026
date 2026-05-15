@@ -5,7 +5,11 @@ services:
       POSTGRES_HOST_AUTH_METHOD: trust
 
   testcms:
-    build: ..
+    build:
+      context: ..
+      args:
+        CMS_UID: ${CMS_UID:-1000}
+        CMS_GID: ${CMS_GID:-1000}
     depends_on:
       - "testdb"
     env_file:
@@ -23,7 +27,11 @@ services:
     command: wait-for-it testdb:5432 -- docker/_cms-test-internal.sh
 
   stresstestcms:
-    build: ..
+    build:
+      context: ..
+      args:
+        CMS_UID: ${CMS_UID:-1000}
+        CMS_GID: ${CMS_GID:-1000}
     depends_on:
       - "testdb"
     environment:
