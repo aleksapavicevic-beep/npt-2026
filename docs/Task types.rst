@@ -22,6 +22,13 @@ OutputOnly does not involve programming languages. DatabaseQuery uses SQL pseudo
 
 Task types may have parameters to configure their behaviour (for example, a parameter for Batch defines whether to use a simple diff or a checker to evaluate the output). You can set these parameters, for each task, on the task's page in AdminWebServer.
 
+.. note::
+
+    AI-assisted task generation does not add a new task type. It helps
+    administrators prepare task artifacts, such as input generators, reference
+    solutions, and test cases, for existing task types. See :doc:`AI
+    integration` for more information.
+
 
 .. _tasktypes_batch:
 

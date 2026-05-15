@@ -2,6 +2,8 @@
 # Supported combinations: ubuntu:noble, debian:bookworm.
 ARG BASE_IMAGE=ubuntu:noble
 FROM ${BASE_IMAGE}
+ARG CMS_UID=1000
+ARG CMS_GID=1000
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked <<EOF
@@ -45,17 +47,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get install -y "${PACKAGES[@]}"
 EOF
 
-# Create cmsuser user with sudo privileges
-RUN <<EOF
-#!/bin/bash -ex
-    # Need to set user ID manually: otherwise it'd be 1000 on debian
-    # and 1001 on ubuntu.
-    useradd -ms /bin/bash -u 1001 cmsuser
-    usermod -aG sudo cmsuser
-    # Disable sudo password
-    echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
-EOF
-
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked <<EOF
 #!/bin/bash -ex
@@ -71,8 +62,24 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     sed -i 's@^cg_root .*@cg_root = /sys/fs/cgroup@' /etc/isolate
 EOF
 
-# Grant cmsuser access to isolate
-RUN usermod -aG isolate cmsuser
+# Create cmsuser user with sudo privileges and access to isolate
+RUN <<EOF
+#!/bin/bash -ex
+    # Need to set user/group IDs manually: otherwise they'd differ between
+    # distros and from the host user mounting the source tree.
+    userdel -r ubuntu || true
+    if getent group cmsuser >/dev/null; then
+        groupmod -o -g "${CMS_GID}" cmsuser
+    else
+        groupadd -o -g "${CMS_GID}" cmsuser
+    fi
+    useradd -ms /bin/bash -u "${CMS_UID}" -g "${CMS_GID}" cmsuser
+    usermod -aG sudo cmsuser
+    usermod -aG isolate cmsuser
+    # Disable sudo password
+    echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
+
+EOF
 
 # Set cmsuser as default user
 USER cmsuser
@@ -83,12 +90,12 @@ COPY --chown=cmsuser:cmsuser install.py constraints.txt /home/cmsuser/src/
 
 WORKDIR /home/cmsuser/src
 
-RUN --mount=type=cache,target=/home/cmsuser/.cache/pip,uid=1001 ./install.py venv
+RUN --mount=type=cache,target=/home/cmsuser/.cache/pip,uid=${CMS_UID},gid=${CMS_GID} ./install.py venv
 ENV PATH="/home/cmsuser/cms/bin:$PATH"
 
 COPY --chown=cmsuser:cmsuser . /home/cmsuser/src
 
-RUN --mount=type=cache,target=/home/cmsuser/.cache/pip,uid=1001 ./install.py cms --devel --editable
+RUN --mount=type=cache,target=/home/cmsuser/.cache/pip,uid=${CMS_UID},gid=${CMS_GID} ./install.py cms --devel --editable
 
 RUN <<EOF
 #!/bin/bash -ex
