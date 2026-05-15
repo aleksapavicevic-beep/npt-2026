@@ -8,6 +8,7 @@ Welcome to CMS's documentation!
    Docker image
    Installation
    Running CMS
+   AI integration
    Data model
    Creating a contest
    Configuring a contest

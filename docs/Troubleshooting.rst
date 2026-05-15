@@ -73,3 +73,42 @@ Evaluations
 - *Symptom.* Re-running evaluations gives very different time or memory usage.
 
   *Possible cause.* Make sure the workers are configured in a way to minimize resource usage variability, by following isolate's `guidelines <https://github.com/ioi/isolate/blob/c679ae936d8e8d64e5dab553bdf1b22261324315/isolate.1.txt#L292>`_ for reproducible results.
+
+AI features
+===========
+
+- *Symptom.* AI grading rules are configured on a task, but submitted solutions
+  are not evaluated against them and the AI grading summary is absent.
+
+  *Possible cause.* No AI provider is configured. CMS first attempts a local
+  heuristic check; if the check is inconclusive and no provider is reachable,
+  the rule is left unevaluated and does not affect the score. Configure a
+  provider in the ``[ai]`` section of :file:`cms.toml` or set the appropriate
+  environment variable (``OPENAI_API_KEY`` or ``HUGGINGFACE_API_KEY``). See
+  :doc:`AI integration` for the full setup.
+
+- *Symptom.* ScoringService logs contain timeout errors when processing
+  submissions that have AI grading rules.
+
+  *Possible cause.* The configured AI provider is not responding within the
+  allowed time. Increase the ``timeout`` value in the ``[ai]`` section of
+  :file:`cms.toml`, or check network connectivity to the provider endpoint.
+  Rules that cannot be evaluated in time are treated as inconclusive and do not
+  affect the score.
+
+- *Symptom.* The task page shows an error in the AI Grading section instead of
+  the rules form.
+
+  *Possible cause.* The hidden task attachment ``cms_ai_grading_rules.json`` is
+  present but contains malformed JSON or an unrecognised structure. Open the
+  attachments list for the task, delete ``cms_ai_grading_rules.json``, and
+  reconfigure the rules through the AI Grading section on the task page.
+
+- *Symptom.* Task generation or test case generation returns an empty result or
+  fails immediately after clicking :guilabel:`Generate input generator and
+  solution`.
+
+  *Possible cause.* The configured AI provider may have rejected the request,
+  for example due to an invalid or expired API key, or returned a response that
+  CMS could not parse as usable code. Check that the API key is correct and
+  that the provider and model set in :file:`cms.toml` are available.
