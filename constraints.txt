@@ -20,7 +20,7 @@ markdown-it-py==3.0.0
 MarkupSafe==3.0.3
 mdurl==0.1.2
 netifaces==0.11.0
-packaging==26.0
+packaging==26.2
 patool==4.0.4
 pluggy==1.6.0
 prometheus_client==0.21.1
