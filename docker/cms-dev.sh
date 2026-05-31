@@ -14,4 +14,12 @@ if [[ -S /var/run/docker.sock && -z "${DOCKER_GID:-}" ]]; then
     DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
 fi
 
+# Pre-pull database images on the host so SQL evaluations do not time out
+# waiting for a first-time download inside the CMS worker container.
+if docker info &>/dev/null; then
+    docker pull mysql:8.0
+else
+    echo "WARNING: Docker is not running. SQL (DatabaseQuery) evaluations will fail." >&2
+fi
+
 docker compose -p cms-${PROJECT_NAME} -f docker/docker-compose.dev.yml run --build --rm --service-ports devcms

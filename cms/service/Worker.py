@@ -34,6 +34,11 @@ from cms.db import SessionGen, Contest, enumerate_files
 from cms.db.filecacher import FileCacher, TombstoneError
 from cms.grading import JobException
 from cms.grading.Job import CompilationJob, EvaluationJob, JobGroup
+from cms.grading.sql_docker import (
+    check_docker_available,
+    cleanup_stale_containers,
+    ensure_images_pulled,
+)
 from cms.grading.tasktypes import get_task_type
 from cms.io import Service, rpc_method
 
@@ -53,7 +58,7 @@ class Worker(Service):
     JOB_TYPE_EVALUATION = "evaluate"
 
     def __init__(self, shard: int, fake_worker_time: float | None = None):
-        Service.__init__(self, shard)
+        Service.__init__(self, shard) #worker 0 ,1,2
         self.file_cacher = FileCacher(self)
 
         self.work_lock = gevent.lock.RLock()
@@ -64,7 +69,16 @@ class Worker(Service):
 
         self._fake_worker_time = fake_worker_time
 
-    @rpc_method
+        if check_docker_available():
+            cleanup_stale_containers() #cisti koji su ostali posle ceah
+            ensure_images_pulled() #unprijed worker skida mysql image
+        else:
+            logger.warning(
+                "Docker is not available on this worker. "
+                "SQL (DatabaseQuery) evaluations will fail."
+            )
+
+    @rpc_method #komunikacija ide preko rpc sistema
     def precache_files(self, contest_id: int):
         """RPC to ask the worker to precache of files in the contest.
 
@@ -130,7 +144,7 @@ class Worker(Service):
                             task_type.execute_job(job, self.file_cacher)
                         except TombstoneError:
                             job.success = False
-                            job.plus = {"tombstone": True}
+                            job.plus = {"tombstone": True}  # type: ignore[attr-defined]
                     else:
                         self._fake_work(job)
 
@@ -160,6 +174,7 @@ class Worker(Service):
 
     def _fake_work(self, job):
         """Fill the job with fake success data after waiting for some time."""
+        assert self._fake_worker_time is not None #runtime provjera
         time.sleep(self._fake_worker_time)
         job.success = True
         job.text = ["ok"]

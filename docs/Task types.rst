@@ -156,6 +156,10 @@ The schema and populate files are managers on the dataset. Each testcase uses
 its input file as the admin's reference SQL. In direct result mode, CMS runs
 the reference SQL on a freshly seeded database, then runs the contestant SQL on
 another freshly seeded database, and compares the tabular results.
+The reference and contestant SQL must produce a result set with columns:
+a statement that produces no tabular result, such as ``INSERT``, ``UPDATE`` or
+``DELETE``, is rejected in this mode instead of being treated as an empty
+answer.
 
 In mutation mode, each testcase output file must contain a validation query.
 CMS runs the reference mutation on a fresh database, runs the validation query,

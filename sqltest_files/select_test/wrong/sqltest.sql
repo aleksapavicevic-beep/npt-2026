@@ -1,4 +1,4 @@
-SELECT name
-FROM users
-WHERE age < 18
-ORDER BY name;
+SELECT ime
+FROM clan
+WHERE starost < 25
+ORDER BY ime;

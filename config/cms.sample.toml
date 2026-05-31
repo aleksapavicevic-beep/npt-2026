@@ -58,6 +58,42 @@ Worker = [
     ["localhost", 26014],
     ["localhost", 26015],
 ]
+
+# --- Multi-machine worker setup ---
+# To spread workers across several physical or virtual machines, replace
+# "localhost" with each machine's IP address or hostname.  Ports can be
+# reused across machines because EvaluationService identifies each worker by
+# (host, port) together.
+#
+# Requirements on every remote worker machine:
+#   1. CMS installed (same version) and a copy of this cms.toml
+#   2. Network access to the PostgreSQL database (see [database] section)
+#   3. Ports listed below open for inbound TCP from the EvaluationService host
+#   4. For DatabaseQuery (SQL) tasks: Docker installed + images pre-pulled:
+#        docker pull mysql:8.0
+#        docker pull mcr.microsoft.com/mssql/server:2022-latest
+#
+# Start a worker on machine-B for shard 5 with:
+#   cmsWorker 5
+#
+# Example: 3 machines with 5 workers each (shards 0-14)
+#Worker = [
+#    ["10.0.0.10", 26000],   # shard 0  - machine-A
+#    ["10.0.0.10", 26001],   # shard 1  - machine-A
+#    ["10.0.0.10", 26002],   # shard 2  - machine-A
+#    ["10.0.0.10", 26003],   # shard 3  - machine-A
+#    ["10.0.0.10", 26004],   # shard 4  - machine-A
+#    ["10.0.0.11", 26000],   # shard 5  - machine-B  (ports reused, different host)
+#    ["10.0.0.11", 26001],   # shard 6  - machine-B
+#    ["10.0.0.11", 26002],   # shard 7  - machine-B
+#    ["10.0.0.11", 26003],   # shard 8  - machine-B
+#    ["10.0.0.11", 26004],   # shard 9  - machine-B
+#    ["10.0.0.12", 26000],   # shard 10 - machine-C
+#    ["10.0.0.12", 26001],   # shard 11 - machine-C
+#    ["10.0.0.12", 26002],   # shard 12 - machine-C
+#    ["10.0.0.12", 26003],   # shard 13 - machine-C
+#    ["10.0.0.12", 26004],   # shard 14 - machine-C
+#]
 ContestWebServer = [["localhost", 21000]]
 AdminWebServer = [["localhost", 21100]]
 ProxyService = [["localhost", 28600]]
@@ -80,6 +116,10 @@ twophase_commit = false
 # Don't delete the sandbox directory under /tmp/ when they are not
 # needed anymore. Warning: this can easily eat GB of space very soon.
 keep_sandbox = false
+# Maximum number of testcase operations sent to a worker in one RPC batch.
+# Use 1 for maximum parallelism across workers; increase it to reduce
+# scheduling overhead for very small tasks.
+max_operations_per_batch = 1
 
 
 [sandbox]
@@ -104,7 +144,7 @@ trusted_sandbox_max_memory_kib = 4_194_304  # 4 GiB
 [database_sandbox]
 # Docker-backed SQL evaluation for DatabaseQuery tasks.
 docker_bin = "docker"
-startup_timeout_s = 60.0
+startup_timeout_s = 120.0
 query_timeout_s = 10.0
 # Optional Docker memory limit for database containers, e.g. "1024m".
 container_memory = ""

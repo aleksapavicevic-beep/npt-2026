@@ -1,2 +1,2 @@
-INSERT INTO users (id, name, age)
-VALUES (4, 'Jelena', 19);
+INSERT INTO clan (cid, ime, starost, grad)
+VALUES (6, 'Milica Milic', 21, 'Kotor');

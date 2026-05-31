@@ -84,6 +84,93 @@ def create_sql_executor(
     raise ValueError("Unknown SQL engine %r" % engine)
 
 
+def check_docker_available(docker_bin: str | None = None) -> bool:
+    """Return True if the Docker daemon is reachable."""
+    if docker_bin is None:
+        docker_bin = str(_database_config_value("docker_bin", "docker"))
+    try:
+        result = subprocess.run(
+            [docker_bin, "info"],
+            capture_output=True,
+            timeout=5.0,
+        )
+        return result.returncode == 0
+    except Exception:
+        return False
+
+
+def cleanup_stale_containers(docker_bin: str | None = None) -> None:
+    """Remove cms-sql-* containers left by a previous Worker crash."""
+    if docker_bin is None:
+        docker_bin = str(_database_config_value("docker_bin", "docker"))
+    try:
+        result = subprocess.run(
+            [docker_bin, "ps", "--all",
+             "--filter", "name=cms-sql-",
+             "--format", "{{.Names}}"],
+            capture_output=True,
+            timeout=10.0,
+        )
+        names = [
+            n for n in result.stdout.decode("utf-8", errors="replace").splitlines()
+            if n.startswith("cms-sql-")
+        ]
+        for name in names:
+            subprocess.run(
+                [docker_bin, "rm", "-f", name],
+                capture_output=True,
+                timeout=15.0,
+            )
+            logger.info("Cleaned up stale SQL container %s.", name)
+    except Exception:
+        logger.warning("Could not clean up stale SQL containers.", exc_info=True)
+
+
+def ensure_images_pulled(docker_bin: str | None = None) -> None:
+    """Pull required database images if they are not already available locally.
+
+    Called at Worker startup so evaluations do not time out waiting for a
+    first-time image download during an actual submission.
+    """
+    if docker_bin is None:
+        docker_bin = str(_database_config_value("docker_bin", "docker"))
+    mysql_image = str(_database_config_value("mysql8_image", "mysql:8.0"))
+    _pull_image_if_missing(docker_bin, mysql_image)
+
+
+def _pull_image_if_missing(docker_bin: str, image: str) -> None:
+    """Pull *image* from Docker Hub if it is not present in the local cache."""
+    try:
+        probe = subprocess.run(
+            [docker_bin, "image", "inspect", image],
+            capture_output=True,
+            timeout=10.0,
+        )
+        if probe.returncode == 0:
+            logger.info("Docker image %s already present locally.", image)
+            return
+        logger.info(
+            "Docker image %s not found locally — pulling now "
+            "(this may take several minutes on first run).", image
+        )
+        subprocess.run(
+            [docker_bin, "pull", image],
+            timeout=600.0,
+            check=True,
+        )
+        logger.info("Successfully pulled Docker image %s.", image)
+    except subprocess.CalledProcessError:
+        logger.warning(
+            "Failed to pull Docker image %s. "
+            "SQL evaluations may time out on the first submission.", image
+        )
+    except Exception:
+        logger.warning(
+            "Unexpected error while pulling Docker image %s.", image,
+            exc_info=True
+        )
+
+
 def _row_key(row: tuple[str | None, ...]) -> tuple[str, ...]:
     return tuple("\0" if value is None else "\1" + value for value in row)
 

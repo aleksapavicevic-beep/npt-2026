@@ -1,2 +1,2 @@
-UPDATE users
-SET age = age + 1;
+UPDATE clan
+SET starost = starost + 1;

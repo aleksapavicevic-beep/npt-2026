@@ -1,2 +1,2 @@
-DELETE FROM users
-WHERE age > 18;
+DELETE FROM iznajmljivanje
+WHERE trajanje > 7;

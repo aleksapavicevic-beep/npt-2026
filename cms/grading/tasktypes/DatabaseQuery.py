@@ -13,7 +13,7 @@ import time
 
 from cms import config
 from cms.db import Executable
-from cms.db.filecacher import FileCacher
+from cms.db.filecacher import FileCacher 
 from cms.grading.languagemanager import LANGUAGES, get_language
 from cms.grading.ParameterTypes import (
     ParameterTypeChoice,
@@ -42,7 +42,7 @@ def N_(message):
     return message
 
 
-class ReferenceSqlError(DockerSqlError):
+class ReferenceSqlError(DockerSqlError): #profesorov sql nije validan
     """The dataset's reference or validation SQL is invalid."""
 
 
@@ -66,6 +66,10 @@ class DatabaseQuery(TaskType):
     ROW_ORDER_IGNORE = "ignore"
     ROW_ORDER_RESPECT = "respect"
 
+    SUBMISSION_SINGLE = "single"
+    SUBMISSION_PER_TESTCASE = "per_testcase" #ovo smo dodali da bude po
+    #jedan sql fajl za sve testcase-ove
+
     _ENGINE = ParameterTypeChoice(
         "Database engine",
         "engine",
@@ -75,7 +79,7 @@ class DatabaseQuery(TaskType):
             MSSQL2022: "Microsoft SQL Server 2022",
         },
     )
-
+    #profesor mora da uplodajje schema.sql i populate.sql
     _DATABASE_SCRIPTS = ParameterTypeCollection(
         "Database scripts",
         "scripts",
@@ -106,11 +110,23 @@ class DatabaseQuery(TaskType):
         },
     )
 
+    _SUBMISSION_MODE = ParameterTypeChoice(
+        "Submission mode",
+        "submission_mode",
+        "",
+        {
+            SUBMISSION_SINGLE: "One SQL file tested on all testcases",
+            SUBMISSION_PER_TESTCASE: "One SQL file per testcase (filename = testcase codename)",
+        },#i ovo smo dodali da bi moglo da se preda vise sql zadatak
+        #a kao pravi klk i da uporedjuje po imenu
+    )
+
     ACCEPTED_PARAMETERS = [
         _ENGINE,
         _DATABASE_SCRIPTS,
         _QUERY_KIND,
         _ROW_ORDER,
+        _SUBMISSION_MODE,
     ]
 
     testable = False
@@ -120,18 +136,21 @@ class DatabaseQuery(TaskType):
         """See TaskType.name."""
         return "Database query"
 
-    def __init__(self, parameters):
+    def __init__(self, parameters): #inicijalizuje task
+        if isinstance(parameters, list) and len(parameters) == 4:
+            parameters = parameters + [self.SUBMISSION_SINGLE]
         super().__init__(parameters)
         self.engine = self.parameters[0]
         self.schema_filename, self.populate_filename = self.parameters[1]
         self.query_kind = self.parameters[2]
         self.row_order = self.parameters[3]
+        self.submission_mode = self.parameters[4] #pamti jesmo li izabrali ovu nasu novu opciju ili staru
 
     def get_compilation_commands(self, submission_format):
         """See TaskType.get_compilation_commands."""
         sql_languages = set(self.ENGINE_LANGUAGES.values())
         return {
-            language.name: [["/bin/true"]]
+            language.name: [["/bin/true"]] #nema kompajliranja uvijek prolazi
             for language in LANGUAGES
             if language.name in sql_languages
         }
@@ -145,12 +164,9 @@ class DatabaseQuery(TaskType):
         return []
 
     def compile(self, job, file_cacher: FileCacher):
-        """Accept the SQL file as a pseudo-executable."""
-        if not check_files_number(job, 1):
-            return
-
+        """Accept the SQL file(s) as pseudo-executables."""
         expected_language = self.ENGINE_LANGUAGES[self.engine]
-        if job.language != expected_language:
+        if job.language != expected_language: #ako je pogrean jezik
             job.success = True
             job.compilation_success = False
             job.text = [
@@ -159,23 +175,49 @@ class DatabaseQuery(TaskType):
             job.plus = {}
             return
 
-        codename, submitted_file = next(iter(job.files.items()))
-        executable_filename = self._real_sql_filename(codename, job.language)
-
-        job.success = True
-        job.compilation_success = True
-        job.text = [N_("SQL submission accepted")]
-        job.plus = {}
-        job.executables[executable_filename] = Executable(
-            executable_filename, submitted_file.digest
-        )
+        if self.submission_mode == self.SUBMISSION_PER_TESTCASE:
+            if not job.files:
+                job.success = True
+                job.compilation_success = False
+                job.text = [N_("No SQL files submitted.")]
+                job.plus = {}
+                return
+            job.success = True
+            job.compilation_success = True
+            job.text = [N_("SQL submissions accepted")]
+            job.plus = {}
+            for codename, submitted_file in job.files.items(): #uzima a.sql,b.sql,c.sql i executable su
+                executable_filename = self._real_sql_filename(codename, job.language)
+                job.executables[executable_filename] = Executable(
+                    executable_filename, submitted_file.digest
+                )
+        else:
+            if not check_files_number(job, 1):
+                return
+            codename, submitted_file = next(iter(job.files.items()))
+            executable_filename = self._real_sql_filename(codename, job.language)
+            job.success = True
+            job.compilation_success = True
+            job.text = [N_("SQL submission accepted")]
+            job.plus = {}
+            job.executables[executable_filename] = Executable(
+                executable_filename, submitted_file.digest
+            )
 
     def evaluate(self, job, file_cacher: FileCacher):
         """See TaskType.evaluate."""
-        if not check_executables_number(job, 1):
-            return
+        if self.submission_mode == self.SUBMISSION_PER_TESTCASE:
+            if not job.executables:
+                job.success = True
+                job.outcome = "0.0"
+                job.text = [N_("No SQL files submitted.")]
+                job.plus = {}
+                return
+        else:
+            if not check_executables_number(job, 1):
+                return
 
-        started_at = time.monotonic()
+        started_at = time.monotonic() #sandbox
         work_dir = tempfile.mkdtemp(
             prefix="cms-sql-evaluate-",
             dir=config.global_.temp_dir,
@@ -184,19 +226,30 @@ class DatabaseQuery(TaskType):
         box_success = True
 
         try:
-            schema_sql = self._read_manager_sql(
+            schema_sql = self._read_manager_sql( #ucita schema
                 job, file_cacher, self.schema_filename
             )
-            populate_sql = self._read_manager_sql(
+            populate_sql = self._read_manager_sql( #ucita populate
                 job, file_cacher, self.populate_filename
             )
             if schema_sql is None or populate_sql is None:
                 box_success = False
                 return
+            #ucita student sql
+            if self.submission_mode == self.SUBMISSION_PER_TESTCASE:
+                student_sql = self._read_executable_for_testcase(job, file_cacher)
+                if student_sql is None:
+                    job.outcome = "0.0"
+                    job.text = [N_("No SQL file submitted for this testcase.")]
+                    job.admin_text = (
+                        "Expected a file named '%s' in the submission."
+                        % job.operation.testcase_codename
+                    )
+                    return
+            else:
+                student_sql = self._read_executable_sql(job, file_cacher)
 
-            student_sql = self._read_executable_sql(job, file_cacher)
-
-            if job.only_execution:
+            if job.only_execution: #izvrsi sql bez poredjenj
                 result = self._run_single_result(
                     work_dir,
                     schema_sql,
@@ -214,7 +267,7 @@ class DatabaseQuery(TaskType):
                         "SQL output in job %s" % job.info,
                     )
                 return
-
+            #ovo reference ucitava iz testcase
             reference_sql = _decode_sql(file_cacher.get_file_content(job.input))
             validation_sql = _decode_sql(file_cacher.get_file_content(job.output))
 
@@ -297,7 +350,7 @@ class DatabaseQuery(TaskType):
     ) -> SqlResult:
         try:
             if not self._uses_validation_query(validation_sql):
-                return self._run_single_result(
+                result = self._run_single_result(
                     work_dir,
                     schema_sql,
                     populate_sql,
@@ -305,14 +358,24 @@ class DatabaseQuery(TaskType):
                     label_prefix="reference",
                     time_limit=time_limit,
                 )
+                return self._require_tabular_result(
+                    result,
+                    reference=True,#ako student salje delete a task je select
+                    label="Reference query",
+                )
 
             with create_sql_executor(
                 self.engine, work_dir, time_limit=time_limit
             ) as executor:
                 executor.initialize(schema_sql, populate_sql)
                 executor.run_script(reference_sql, label="reference-mutation")
-                return executor.run_script(
+                result = executor.run_script(
                     validation_sql, label="reference-validation"
+                )
+                return self._require_tabular_result(
+                    result,
+                    reference=True,
+                    label="Validation query",
                 )
         except SqlScriptError as error:
             raise ReferenceSqlError(str(error)) from error
@@ -327,7 +390,7 @@ class DatabaseQuery(TaskType):
         time_limit: float | None,
     ) -> SqlResult:
         if not self._uses_validation_query(validation_sql):
-            return self._run_single_result(
+            result = self._run_single_result(
                 work_dir,
                 schema_sql,
                 populate_sql,
@@ -335,13 +398,23 @@ class DatabaseQuery(TaskType):
                 label_prefix="student",
                 time_limit=time_limit,
             )
+            return self._require_tabular_result( #profesor mora da da sql koji ce vratiti nesto
+                result,
+                reference=False,
+                label="Submission query",
+            )
 
         with create_sql_executor(
             self.engine, work_dir, time_limit=time_limit
         ) as executor:
             executor.initialize(schema_sql, populate_sql)
             executor.run_script(student_sql, label="student-mutation")
-            return executor.run_script(validation_sql, label="student-validation")
+            result = executor.run_script(validation_sql, label="student-validation")
+            return self._require_tabular_result(
+                result,
+                reference=False,
+                label="Validation query after submission",
+            )
 
     def _uses_validation_query(self, validation_sql: str) -> bool:
         if validation_sql.strip():
@@ -369,7 +442,23 @@ class DatabaseQuery(TaskType):
             executor.initialize(schema_sql, populate_sql)
             return executor.run_script(sql, label="%s-query" % label_prefix)
 
-    def _read_manager_sql(
+    @staticmethod
+    def _require_tabular_result(
+        result: SqlResult, *, reference: bool, label: str
+    ) -> SqlResult:
+        if result.columns:
+            return result
+
+        message = ( #profesorov sql mora vratiti tabelu
+            "%s did not produce a tabular result. Direct SQL tasks must "
+            "return a result set, and mutation SQL tasks must provide a "
+            "validation SELECT query in the testcase output."
+        ) % label
+        if reference:
+            raise ReferenceSqlError(message)
+        raise SqlScriptError(message)
+
+    def _read_manager_sql( #cita managar sql
         self, job, file_cacher: FileCacher, filename: str
     ) -> str | None:
         if not filename:
@@ -378,19 +467,33 @@ class DatabaseQuery(TaskType):
             return None
         return _decode_sql(file_cacher.get_file_content(job.managers[filename].digest))
 
-    @staticmethod
+    @staticmethod #cita studentvo sql
     def _read_executable_sql(job, file_cacher: FileCacher) -> str:
         executable = next(iter(job.executables.values()))
         return _decode_sql(file_cacher.get_file_content(executable.digest))
 
-    @staticmethod
+    @staticmethod #ovo smo mijenjali, cita a.sql za testcase a
+    def _read_executable_for_testcase(job, file_cacher: FileCacher) -> str | None: 
+        """Return the SQL for the testcase whose codename matches the executable name.
+#executa sql testcase kompatibalan sa imenom koji je student predao
+        The executable name is expected to be <testcase_codename>.<extension>,
+        e.g. "a.sql" for testcase "a". Returns None if no matching file exists.
+        """
+        codename = job.operation.testcase_codename
+        for name, executable in job.executables.items():
+            base = name.rsplit(".", 1)[0] if "." in name else name
+            if base == codename:
+                return _decode_sql(file_cacher.get_file_content(executable.digest))
+        return None
+
+    @staticmethod #pretvara .%l u .sql
     def _real_sql_filename(codename: str, language_name: str | None) -> str:
         if language_name is None or not codename.endswith(".%l"):
             return codename
         language = get_language(language_name)
         return codename.replace(".%l", language.source_extension)
 
-    @staticmethod
+    @staticmethod #brise sandbox
     def _cleanup_work_dir(
         work_dir: str, file_cacher: FileCacher, job, success: bool
     ):
@@ -411,11 +514,11 @@ class DatabaseQuery(TaskType):
         if delete:
             shutil.rmtree(work_dir, ignore_errors=True)
 
-
+#bytes to string
 def _decode_sql(content: bytes) -> str:
     return content.decode("utf-8", errors="replace")
 
-
+#pretvara sql u text output
 def _format_result(result: SqlResult) -> str:
     lines = ["\t".join(result.columns)]
     for row in result.rows:

@@ -86,6 +86,7 @@ class DatabaseConfig:
 @dataclass()
 class WorkerConfig:
     keep_sandbox: bool = False
+    max_operations_per_batch: int = 1 #najvise jedna operacija po batchu za workera
 
 
 @dataclass()

@@ -1,3 +1,3 @@
-SELECT id, name, age
-FROM users
-ORDER BY id;
+SELECT cid, ime, starost, grad
+FROM clan
+ORDER BY cid;

@@ -39,7 +39,7 @@ import gevent.lock
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
-from cms import ServiceCoord, get_service_shards
+from cms import ServiceCoord, config, get_service_shards
 from cms.db.session import Session
 from cms.io.priorityqueue import QueueEntry, QueueEntryDict, QueueItem
 from cmscommon.datetime import make_timestamp
@@ -106,22 +106,32 @@ class EvaluationExecutor(Executor[ESOperation]):
         return (super().__contains__(item)
                 or item in self._currently_executing
                 or item in self.pool)
+# funkcija govori cms-u: koliko testcase 
+# operacija smije poslati jednom workeru odjednom
 
+#MAKSIMALAN broj operationa po batchu
     def max_operations_per_batch(self) -> int:
         """Return the maximum number of operations per batch.
 
-        We derive the number from the length of the queue divided by
-        the number of workers, with a cap at MAX_OPERATIONS_PER_BATCH.
+        A value of 1 sends at most one testcase operation to each worker,
+        maximizing parallelism across local or remote worker shards. Larger
+        values reduce RPC overhead for very small operations.
 
         """
-        # TODO: len(self.pool) is the total number of workers,
-        # included those that are disabled.
-        ratio = len(self._operation_queue) // len(self.pool) + 1
-        ret = min(max(ratio, 1), EvaluationExecutor.MAX_OPERATIONS_PER_BATCH)
-        logger.info("Ratio is %d, executing %d operations together.",
-                    ratio, ret)
-        return ret
-
+        # ali mi smo stavili da jedan worker moze da daobije samo jedan tescase
+        #u jednom trenutku
+        #jer time dobijamo maksimalni paralelizam
+        #prije ako je return bio 5 ima li bi 5 workera na npr 100 testcsova
+        # i sad worker 1 dobija test 1, worker 2 test 2, worker 3 test 3...
+        #kad zavrsi worker odmah uzima novi testcase
+        configured = config.worker.max_operations_per_batch
+        ret = max(1, min(configured,
+                         EvaluationExecutor.MAX_OPERATIONS_PER_BATCH))
+        logger.info("Executing at most %d operations together.", ret)
+        return ret #koliko operacija smije poslati owrkeru
+    #nakon ovoga imacemo bolje koriscenost procesora
+    #worker per testcase
+    #mnogo bolji scaling na vise masinA
     def execute(self, entries: list[QueueEntry[ESOperation]]):
         """Execute a batch of operations in the queue.
 
